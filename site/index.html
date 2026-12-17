@@ -34,6 +34,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
         </button>
         <div id="menu" class="menu" role="menu" hidden>
+          <button type="button" role="menuitem" data-action="new-playlist">New playlist</button>
           <button type="button" role="menuitem" data-action="export">Export backup</button>
           <button type="button" role="menuitem" data-action="import">Import backup</button>
           <button type="button" role="menuitem" data-action="install" id="install-item">Install app</button>
@@ -60,6 +61,12 @@
           <div id="player-error" class="callout warn" hidden></div>
           <h1 id="watch-title" class="watch-title"></h1>
           <p id="watch-meta" class="watch-meta"></p>
+          <div class="watch-actions">
+            <button type="button" class="btn" id="save-btn">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7M18 15v6M15 18h6"/></svg>
+              Save to playlist
+            </button>
+          </div>
           <div id="ad-tip"></div>
         </div>
         <aside class="up-next">
@@ -85,12 +92,17 @@
       <label class="field-label" for="add-text">Paste YouTube links, one per line</label>
       <textarea id="add-text" rows="5" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
         placeholder="https://youtu.be/…&#10;https://www.youtube.com/playlist?list=…&#10;UCxxxxxxxxxxxxxxxxxxxxxx"></textarea>
-      <label class="field-label" for="add-category">Category <span class="muted">(optional)</span></label>
-      <input id="add-category" type="text" list="category-list" autocomplete="off" placeholder="e.g. Music">
+      <div id="add-category-wrap">
+        <label class="field-label" for="add-category">Category <span class="muted">(optional)</span></label>
+        <input id="add-category" type="text" list="category-list" autocomplete="off" placeholder="e.g. Music">
+      </div>
       <datalist id="category-list"></datalist>
-      <p class="hint">
+      <p class="hint" id="add-hint-library">
         Videos, playlists, channel IDs or <code>/channel/UC…</code> links.
         <span id="handle-hint">Channel <code>@handles</code> need an API key (Settings), or copy the channel ID from the channel page: <em>…more → Share channel → Copy channel ID</em>.</span>
+      </p>
+      <p class="hint" id="add-hint-playlist" hidden>
+        Video links, or a YouTube playlist link to add all of its videos. Channels can’t go into your own playlists.
       </p>
       <div id="add-status" class="add-status" role="status" aria-live="polite"></div>
       <div class="sheet-foot">
@@ -98,6 +110,32 @@
         <button type="submit" class="btn btn-primary" id="add-submit">Add</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Save to playlist / New playlist -->
+  <dialog id="save-dialog" class="sheet" aria-labelledby="save-title">
+    <div class="sheet-head">
+      <h2 id="save-title">Save to playlist</h2>
+      <button type="button" class="btn btn-icon" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="save-video" class="save-video"></div>
+    <div id="save-list" class="save-list" role="group" aria-label="Your playlists"></div>
+    <form id="new-playlist-form" class="new-playlist" novalidate>
+      <label class="field-label" for="new-playlist-name">New playlist</label>
+      <div class="inline-field">
+        <input id="new-playlist-name" type="text" maxlength="100" autocomplete="off" placeholder="e.g. Workout">
+        <button type="submit" class="btn btn-primary">Create</button>
+      </div>
+      <div id="new-playlist-category-wrap">
+        <label class="field-label" for="new-playlist-category">Category <span class="muted">(optional)</span></label>
+        <input id="new-playlist-category" type="text" list="category-list" autocomplete="off" placeholder="e.g. Music">
+      </div>
+    </form>
+    <div class="sheet-foot" id="save-foot">
+      <button type="button" class="btn" data-close>Done</button>
+    </div>
   </dialog>
 
   <!-- Import confirm -->

@@ -5,9 +5,10 @@ import { VIDEO_ID, CHANNEL_ID } from './youtube.js';
 const LIB_KEY = 'mytube.library';
 const TITLES_KEY = 'mytube.titles';
 const API_KEY_KEY = 'mytube.apiKey';
-const SCHEMA = 1;
+const SCHEMA = 2; // 2 added your own playlists ("custom" entries)
 const MAX_TITLES = 5000;
-const TYPES = new Set(['video', 'playlist', 'channel']);
+const MAX_CUSTOM_VIDEOS = 1000;
+const TYPES = new Set(['video', 'playlist', 'channel', 'custom']);
 
 const blank = () => ({
   v: SCHEMA,
@@ -38,6 +39,7 @@ export function validRef(type, ref) {
   if (type === 'video') return VIDEO_ID.test(ref);
   if (type === 'channel') return CHANNEL_ID.test(ref);
   if (type === 'playlist') return /^[A-Za-z0-9_-]{10,64}$/.test(ref);
+  if (type === 'custom') return /^[a-z0-9]{4,16}$/.test(ref);
   return false;
 }
 
@@ -47,13 +49,14 @@ const newUid = () => Math.random().toString(36).slice(2, 10);
 /** Cleans one entry from storage or a backup file. Returns null if unusable. */
 function cleanEntry(e) {
   if (!e || typeof e !== 'object' || !TYPES.has(e.type) || !validRef(e.type, e.ref)) return null;
-  const videos = Array.isArray(e.videos) ? e.videos.filter((id) => VIDEO_ID.test(id)).slice(0, 500) : [];
+  let videos = Array.isArray(e.videos) ? e.videos.filter((id) => VIDEO_ID.test(id)) : [];
+  videos = e.type === 'custom' ? [...new Set(videos)].slice(0, MAX_CUSTOM_VIDEOS) : videos.slice(0, 500);
   return {
     uid: typeof e.uid === 'string' && /^[a-z0-9]{4,16}$/.test(e.uid) ? e.uid : newUid(),
     type: e.type,
     ref: e.ref,
     category: str(e.category, 80).trim(),
-    title: str(e.title, 300),
+    title: str(e.title, 300) || (e.type === 'custom' ? 'Untitled playlist' : ''),
     channel: str(e.channel, 200),
     videos: e.type === 'video' ? [e.ref] : videos,
     fetchedAt: Number.isFinite(e.fetchedAt) ? e.fetchedAt : 0,
@@ -126,6 +129,64 @@ export const store = {
     save();
   },
 
+  // -------------------------------------------------------------------------
+  // Your own playlists (entries of type "custom": a name and an ordered list of video IDs)
+
+  playlists() { return lib.entries.filter((e) => e.type === 'custom'); },
+
+  createPlaylist(name, category = '') {
+    const uid = newUid();
+    const entry = cleanEntry({ type: 'custom', ref: uid, uid, title: name.trim(), category, videos: [], fetchedAt: Date.now(), addedAt: Date.now() });
+    lib.entries.push(entry);
+    save();
+    return entry;
+  },
+
+  /** Appends videos that aren't in the playlist yet. Returns how many were added. */
+  addToPlaylist(uid, ids) {
+    const pl = this.get(uid);
+    if (!pl || pl.type !== 'custom') return 0;
+    const have = new Set(pl.videos);
+    let added = 0;
+    for (const id of ids) {
+      if (!VIDEO_ID.test(id) || have.has(id) || pl.videos.length >= MAX_CUSTOM_VIDEOS) continue;
+      pl.videos.push(id);
+      have.add(id);
+      added++;
+    }
+    if (added) save();
+    return added;
+  },
+
+  /** Returns the position it was at (for undo), or -1. */
+  removeFromPlaylist(uid, id) {
+    const pl = this.get(uid);
+    const index = pl && pl.type === 'custom' ? pl.videos.indexOf(id) : -1;
+    if (index < 0) return -1;
+    pl.videos.splice(index, 1);
+    save();
+    return index;
+  },
+
+  insertIntoPlaylist(uid, id, index) {
+    const pl = this.get(uid);
+    if (!pl || pl.type !== 'custom' || pl.videos.includes(id)) return;
+    pl.videos.splice(Math.min(Math.max(index, 0), pl.videos.length), 0, id);
+    save();
+  },
+
+  /** Moves a video up (-1) or down (+1). */
+  moveInPlaylist(uid, id, delta) {
+    const pl = this.get(uid);
+    if (!pl || pl.type !== 'custom') return;
+    const from = pl.videos.indexOf(id);
+    const to = from + delta;
+    if (from < 0 || to < 0 || to >= pl.videos.length) return;
+    pl.videos.splice(from, 1);
+    pl.videos.splice(to, 0, id);
+    save();
+  },
+
   setting(key) { return lib.settings[key]; },
   setSetting(key, value) { lib.settings[key] = value; write(LIB_KEY, lib); },
 
@@ -161,7 +222,8 @@ export const store = {
   backupData() {
     return {
       app: 'my-tube',
-      version: SCHEMA,
+      // Backups without your own playlists stay readable by older versions of the app.
+      version: lib.entries.some((e) => e.type === 'custom') ? SCHEMA : 1,
       exportedAt: new Date().toISOString(),
       entries: lib.entries.map(({ type, ref, category, title, channel, videos, fetchedAt, addedAt }) =>
         ({ type, ref, category, title, channel, videos, fetchedAt, addedAt })),
@@ -181,15 +243,20 @@ export const store = {
     return { exportedAt: typeof data.exportedAt === 'string' ? data.exportedAt : null, entries, skipped: data.entries.length - entries.length };
   },
 
-  /** mode: 'merge' adds entries you don't have; 'replace' swaps the whole library. */
+  /**
+   * mode: 'merge' adds entries you don't have (and, for your own playlists that
+   * are already here, the videos they're missing); 'replace' swaps the whole library.
+   */
   importBackup(parsed, mode) {
-    const incoming = parsed.entries.map((e) => ({ ...e, uid: newUid() }));
+    const incoming = parsed.entries.map((e) => ({ ...e, videos: [...e.videos], uid: newUid() }));
     if (mode === 'replace') lib.entries = [];
     let added = 0;
     for (const e of incoming) {
-      if (this.has(e.type, e.ref)) continue;
-      lib.entries.push(e);
-      added++;
+      const existing = lib.entries.find((x) => x.type === e.type && x.ref === e.ref);
+      if (!existing) { lib.entries.push(e); added++; continue; }
+      if (e.type === 'custom') {
+        for (const id of e.videos) if (!existing.videos.includes(id)) existing.videos.push(id);
+      }
     }
     save();
     return { added, skipped: incoming.length - added };

@@ -6,17 +6,27 @@ import { store, requestPersistentStorage } from './store.js';
 const $ = (id) => document.getElementById(id);
 const STALE_MS = 6 * 60 * 60 * 1000; // re-read playlist/channel lists older than this when opened
 const UP_NEXT_COUNT = 25;
-const TYPE_LABEL = { video: 'Video', playlist: 'Playlist', channel: 'Channel' };
+const TYPE_LABEL = { video: 'Video', playlist: 'Playlist', channel: 'Channel', custom: 'My playlist' };
+const isYouTubeList = (e) => e.type === 'playlist' || e.type === 'channel';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const ICON_PATHS = {
   chevron: 'M9 6l6 6-6 6',
   refresh: 'M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5',
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  save: 'M4 6h11M4 12h11M4 18h7M18 15v6M15 18h6',
+  plus: 'M12 5v14M5 12h14',
+  play: 'M8 5v14l11-7z',
+  up: 'M12 19V5M6 11l6-6 6 6',
+  down: 'M12 5v14M6 13l6 6 6-6',
+  close: 'M6 6l12 12M18 6L6 18',
 };
 
 const state = {
   open: new Set(), // accordion items that are open
   refreshing: new Set(),
+  editing: new Set(), // your own playlists in edit mode
+  addTarget: null, // uid of your playlist the Add popup adds to (null = the library)
+  saveVideo: null, // video the Save dialog is for (null = just creating a playlist)
   watching: false,
   fromLibrary: false,
   loadedLibrary: false,
@@ -47,6 +57,7 @@ function icon(name) {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', `icon icon-${name}`);
   const path = document.createElementNS(SVG_NS, 'path');
   path.setAttribute('d', ICON_PATHS[name]);
   svg.append(path);
@@ -147,7 +158,20 @@ function paintTitle(id, meta) {
   }
 }
 
-function videoRow(id, uid, { cls = 'row', observer = libraryObserver, onclick } = {}) {
+function videoRow(id, uid, { cls = 'row', observer = libraryObserver, onclick, actions } = {}) {
+  const row = videoLink(id, uid, { cls, observer, onclick });
+  if (!actions) return row;
+  return el('div', { class: 'row-wrap', 'data-row': id }, row, el('div', { class: 'row-actions' }, actions));
+}
+
+function saveButton(id) {
+  return el('button', {
+    type: 'button', class: 'btn btn-icon btn-ghost', title: 'Save to playlist', 'aria-label': 'Save to playlist',
+    onclick: () => openSave(id),
+  }, icon('save'));
+}
+
+function videoLink(id, uid, { cls, observer, onclick }) {
   const cached = store.title(id);
   const row = el('a', { class: cls, href: `#/watch/${id}/${uid}`, 'data-vid': id, onclick },
     el('span', { class: 'thumb' }, el('img', { src: thumbUrl(id), alt: '', loading: 'lazy', decoding: 'async' })),
@@ -184,7 +208,8 @@ function renderLibrary() {
         el('h2', {}, 'Your library is empty'),
         el('p', {}, 'Add YouTube videos, playlists and channels. They are saved in this browser only, so export a backup to keep them safe or move them to another device.'),
         el('div', { class: 'empty-actions' },
-          el('button', { type: 'button', class: 'btn btn-primary', onclick: openAdd }, '+ Add videos'),
+          el('button', { type: 'button', class: 'btn btn-primary', onclick: () => openAdd() }, '+ Add videos'),
+          el('button', { type: 'button', class: 'btn', onclick: () => openSave(null) }, 'New playlist'),
           el('button', { type: 'button', class: 'btn', onclick: () => $('import-file').click() }, 'Restore from backup'),
         ),
       ),
@@ -215,6 +240,7 @@ function renderLibrary() {
 function countLabel(entry) {
   const n = entry.videos.length;
   if (entry.type === 'video') return '';
+  if (entry.type === 'custom') return n ? plural(n, 'video') : 'Empty playlist';
   if (!n) return entry.fetchedAt ? 'No videos' : 'Open to load videos';
   return entry.type === 'channel' ? `${n} latest videos` : plural(n, 'video');
 }
@@ -245,10 +271,11 @@ function entryItem(entry) {
     panel.dataset.filled = '1';
     const current = store.get(uid);
     if (!current) return;
+    if (current.type === 'custom') { fillCustom(panel, current); return; }
     if (!current.videos.length) {
       panel.append(el('p', { class: 'panel-note' }, state.refreshing.has(uid) ? 'Loading videos\u2026' : 'No videos to show.'));
     } else {
-      panel.append(...current.videos.map((id) => videoRow(id, uid)));
+      panel.append(...current.videos.map((id) => videoRow(id, uid, { actions: [saveButton(id)] })));
     }
     panel.append(el('a', { class: 'panel-link', href: sourceUrl(current), target: '_blank', rel: 'noopener' }, `Open ${TYPE_LABEL[current.type].toLowerCase()} on YouTube`));
   };
@@ -265,7 +292,7 @@ function entryItem(entry) {
   });
 
   const actions = el('div', { class: 'item-actions' },
-    entry.type !== 'video'
+    isYouTubeList(entry)
       ? el('button', {
         type: 'button', class: `btn btn-icon btn-ghost${refreshing ? ' spinning' : ''}`,
         'aria-label': `Refresh ${entry.title}`, title: 'Refresh', disabled: refreshing,
@@ -273,7 +300,9 @@ function entryItem(entry) {
       }, icon('refresh'))
       : null,
     el('button', {
-      type: 'button', class: 'btn btn-icon btn-ghost', 'aria-label': `Remove ${entry.title}`, title: 'Remove',
+      type: 'button', class: 'btn btn-icon btn-ghost',
+      'aria-label': `${entry.type === 'custom' ? 'Delete' : 'Remove'} ${entry.title}`,
+      title: entry.type === 'custom' ? 'Delete playlist' : 'Remove',
       onclick: () => removeEntry(uid),
     }, icon('trash')),
   );
@@ -283,13 +312,13 @@ function entryItem(entry) {
 
 function maybeRefresh(uid) {
   const entry = store.get(uid);
-  if (!entry || entry.type === 'video') return;
+  if (!entry || !isYouTubeList(entry)) return;
   if (Date.now() - entry.fetchedAt > STALE_MS) refresh(uid, false);
 }
 
 async function refresh(uid, manual) {
   const entry = store.get(uid);
-  if (!entry || entry.type === 'video' || state.refreshing.has(uid)) return;
+  if (!entry || !isYouTubeList(entry) || state.refreshing.has(uid)) return;
   state.refreshing.add(uid);
   renderLibrary();
   try {
@@ -308,7 +337,7 @@ function removeEntry(uid) {
   const removed = store.remove(uid);
   if (!removed) return;
   state.open.delete(uid);
-  toast(`Removed \u201c${removed.entry.title}\u201d`, {
+  toast(`${removed.entry.type === 'custom' ? 'Deleted' : 'Removed'} \u201c${removed.entry.title}\u201d`, {
     action: { label: 'Undo', run: () => store.restore(removed) },
     timeout: 6000,
   });
@@ -344,11 +373,25 @@ document.querySelectorAll('dialog').forEach((dialog) => {
 const addDialog = $('add-dialog');
 let adding = false;
 
-function openAdd() {
-  closeMenu();
+function refreshCategoryList() {
   $('category-list').replaceChildren(...store.categories().map((c) => el('option', { value: c })));
+}
+
+/** Opens the Add popup for the library, or with {playlistUid} to add videos to one of your playlists. */
+function openAdd({ playlistUid = null } = {}) {
+  closeMenu();
+  if (adding) { addDialog.showModal(); return; }
+  const pl = playlistUid ? store.get(playlistUid) : null;
+  const target = pl && pl.type === 'custom' ? pl.uid : null;
+  if (target !== state.addTarget) $('add-text').value = '';
+  state.addTarget = target;
+  $('add-title').textContent = pl && target ? `Add to \u201c${pl.title}\u201d` : 'Add to library';
+  $('add-category-wrap').hidden = Boolean(target);
+  $('add-hint-library').hidden = Boolean(target);
+  $('add-hint-playlist').hidden = !target;
+  refreshCategoryList();
   $('handle-hint').hidden = Boolean(store.apiKey);
-  if (!adding) $('add-status').replaceChildren();
+  $('add-status').replaceChildren();
   addDialog.showModal();
   $('add-text').focus();
 }
@@ -369,8 +412,14 @@ function setAdding(on) {
 async function submitAdd() {
   if (adding) return;
   const status = $('add-status');
-  const fieldCategory = $('add-category').value.trim();
-  const items = parseInput($('add-text').value, fieldCategory);
+  const target = state.addTarget;
+  const fieldCategory = target ? '' : $('add-category').value.trim();
+  let items = parseInput($('add-text').value, fieldCategory);
+  if (target) {
+    items = items.map((it) => (it.kind === 'channel'
+      ? { ...it, kind: 'invalid', reason: 'Channels can\u2019t go into your own playlists. Add videos or a YouTube playlist instead.' }
+      : it));
+  }
   if (!items.length) {
     status.replaceChildren(el('p', { class: 'status-error' }, 'Paste at least one YouTube link.'));
     return;
@@ -395,6 +444,12 @@ async function submitAdd() {
       if (done < items.length) progress();
     }
   });
+
+  if (target) {
+    setAdding(false);
+    finishAddToPlaylist(target, results, fieldCategory);
+    return;
+  }
 
   const toAdd = [];
   const failures = [];
@@ -433,7 +488,11 @@ async function submitAdd() {
     return;
   }
 
-  // Leave only the lines that failed, keeping their categories as headings.
+  showFailures(failures, fieldCategory, toAdd.length ? `Added ${plural(toAdd.length, 'entry', 'entries')}.` : '');
+}
+
+/** Leaves only the lines that failed in the box (keeping their categories as headings) and lists why. */
+function showFailures(failures, fieldCategory, okText) {
   const lines = [];
   const seenLines = new Set();
   let lastCategory = fieldCategory;
@@ -445,12 +504,204 @@ async function submitAdd() {
     lines.push(f.item.text);
   }
   $('add-text').value = lines.join('\n');
-  status.replaceChildren(
-    ...(toAdd.length ? [el('p', { class: 'status-ok' }, `Added ${plural(toAdd.length, 'entry', 'entries')}.`)] : []),
+  $('add-status').replaceChildren(
+    ...(okText ? [el('p', { class: 'status-ok' }, okText)] : []),
     el('p', { class: 'status-error' }, `${failures.length === 1 ? 'This line' : `These ${failures.length} lines`} couldn\u2019t be added:`),
     el('ul', { class: 'status-list' }, failures.map((f) => el('li', {}, el('code', {}, f.item.text), el('span', {}, f.error)))),
   );
 }
+
+function finishAddToPlaylist(uid, results, fieldCategory) {
+  const pl = store.get(uid);
+  if (!pl) {
+    $('add-status').replaceChildren(el('p', { class: 'status-error' }, 'That playlist no longer exists.'));
+    return;
+  }
+  const ids = [];
+  const failures = [];
+  const titles = {};
+  for (const r of results) {
+    if (r.error) { failures.push(r); continue; }
+    Object.assign(titles, r.entry.titles);
+    ids.push(...r.entry.videos);
+  }
+  let added = 0;
+  try {
+    store.setTitles(titles);
+    state.open.add(uid);
+    added = store.addToPlaylist(uid, ids);
+    requestPersistentStorage();
+  } catch (e) {
+    $('add-status').replaceChildren(el('p', { class: 'status-error' }, e.message));
+    return;
+  }
+  const already = new Set(ids).size - added;
+  const summary = `Added ${plural(added, 'video')} to \u201c${pl.title}\u201d${already ? ` (${already} already there)` : ''}`;
+  if (!failures.length) {
+    addDialog.close();
+    $('add-text').value = '';
+    $('add-status').replaceChildren();
+    toast(summary);
+    return;
+  }
+  showFailures(failures, fieldCategory, ids.length ? `${summary}.` : '');
+}
+
+// ---------------------------------------------------------------------------
+// Your own playlists
+
+function fillCustom(panel, pl) {
+  const editing = state.editing.has(pl.uid);
+  panel.classList.toggle('editing', editing);
+  panel.append(el('div', { class: 'panel-tools' },
+    el('button', { type: 'button', class: 'btn btn-sm', onclick: () => openAdd({ playlistUid: pl.uid }) }, icon('plus'), 'Add videos'),
+    pl.videos.length
+      ? el('a', { class: 'btn btn-sm', href: `#/watch/${pl.videos[0]}/${pl.uid}` }, icon('play'), 'Play')
+      : null,
+    pl.videos.length || editing
+      ? el('button', {
+        type: 'button', class: `btn btn-sm${editing ? ' btn-primary' : ''}`, 'aria-pressed': String(editing),
+        onclick: () => { if (editing) state.editing.delete(pl.uid); else state.editing.add(pl.uid); renderLibrary(); },
+      }, editing ? 'Done' : 'Edit')
+      : null,
+  ));
+
+  if (editing) {
+    refreshCategoryList();
+    const nameId = `pl-name-${pl.uid}`;
+    const catId = `pl-cat-${pl.uid}`;
+    panel.append(el('div', { class: 'panel-edit' },
+      el('label', { class: 'field-label', for: nameId }, 'Name'),
+      el('input', {
+        id: nameId, type: 'text', maxlength: '100', value: pl.title, autocomplete: 'off',
+        onchange: (e) => { const name = e.target.value.trim(); if (name && name !== pl.title) store.update(pl.uid, { title: name }); },
+      }),
+      el('label', { class: 'field-label', for: catId }, 'Category ', el('span', { class: 'muted' }, '(optional)')),
+      el('input', {
+        id: catId, type: 'text', maxlength: '80', value: pl.category, list: 'category-list', autocomplete: 'off',
+        onchange: (e) => store.update(pl.uid, { category: e.target.value.trim() }),
+      }),
+    ));
+  }
+
+  if (!pl.videos.length) {
+    panel.append(el('p', { class: 'panel-note' },
+      'This playlist is empty. Use Add videos, or the ', icon('save'), ' button next to any video in your library.'));
+    return;
+  }
+  const last = pl.videos.length - 1;
+  panel.append(...pl.videos.map((id, i) => videoRow(id, pl.uid, {
+    actions: editing
+      ? [
+        el('button', { type: 'button', class: 'btn btn-icon btn-ghost', title: 'Move up', 'aria-label': 'Move up', 'data-act': 'up', disabled: i === 0, onclick: () => movePlaylistVideo(pl.uid, id, -1, 'up') }, icon('up')),
+        el('button', { type: 'button', class: 'btn btn-icon btn-ghost', title: 'Move down', 'aria-label': 'Move down', 'data-act': 'down', disabled: i === last, onclick: () => movePlaylistVideo(pl.uid, id, 1, 'down') }, icon('down')),
+        el('button', { type: 'button', class: 'btn btn-icon btn-ghost', title: 'Remove from playlist', 'aria-label': 'Remove from playlist', onclick: () => removeFromPlaylist(pl.uid, id) }, icon('close')),
+      ]
+      : [saveButton(id)],
+  })));
+}
+
+function movePlaylistVideo(uid, id, delta, act) {
+  store.moveInPlaylist(uid, id, delta);
+  // Keep keyboard focus on the same button after the list is redrawn.
+  const btn = document.querySelector(`.item[data-uid="${uid}"] .row-wrap[data-row="${id}"] [data-act="${act}"]`);
+  if (btn && !btn.disabled) btn.focus();
+}
+
+function removeFromPlaylist(uid, id) {
+  const index = store.removeFromPlaylist(uid, id);
+  if (index < 0) return;
+  const pl = store.get(uid);
+  toast(`Removed from \u201c${pl.title}\u201d`, {
+    action: { label: 'Undo', run: () => store.insertIntoPlaylist(uid, id, index) },
+    timeout: 6000,
+  });
+}
+
+// Save dialog: with a video it ticks/unticks playlists; without one it just creates a playlist.
+const saveDialog = $('save-dialog');
+
+function openSave(videoId) {
+  closeMenu();
+  state.saveVideo = videoId || null;
+  $('save-title').textContent = videoId ? 'Save to playlist' : 'New playlist';
+  $('new-playlist-name').value = '';
+  $('new-playlist-category').value = '';
+  $('new-playlist-category-wrap').hidden = Boolean(videoId);
+  $('save-foot').hidden = !videoId;
+  refreshCategoryList();
+  renderSaveDialog();
+  saveDialog.showModal();
+  if (!videoId || !store.playlists().length) $('new-playlist-name').focus();
+}
+
+function renderSaveDialog() {
+  const id = state.saveVideo;
+  const preview = $('save-video');
+  const list = $('save-list');
+  preview.hidden = !id;
+  list.hidden = !id;
+  if (!id) return;
+  const meta = store.title(id);
+  preview.replaceChildren(
+    el('span', { class: 'thumb' }, el('img', { src: thumbUrl(id), alt: '' })),
+    el('span', { class: 'row-text' },
+      el('span', { class: 'row-title' }, meta ? meta.title : 'This video'),
+      el('span', { class: 'row-meta' }, meta ? meta.channel : '')),
+  );
+  const playlists = store.playlists();
+  list.replaceChildren(...(playlists.length
+    ? playlists.map((pl) => {
+      const boxId = `save-${pl.uid}`;
+      return el('label', { class: 'save-option', for: boxId },
+        el('input', {
+          id: boxId, type: 'checkbox', checked: pl.videos.includes(id),
+          onchange: (e) => {
+            if (e.target.checked) {
+              store.addToPlaylist(pl.uid, [id]);
+              toast(`Saved to \u201c${pl.title}\u201d`);
+            } else {
+              store.removeFromPlaylist(pl.uid, id);
+              toast(`Removed from \u201c${pl.title}\u201d`);
+            }
+            const now = store.get(pl.uid);
+            e.target.parentElement.querySelector('.save-count').textContent = plural(now ? now.videos.length : 0, 'video');
+          },
+        }),
+        el('span', { class: 'save-name' }, pl.title),
+        el('span', { class: 'save-count' }, plural(pl.videos.length, 'video')),
+      );
+    })
+    : [el('p', { class: 'panel-note' }, 'You have no playlists yet. Create one below.')]));
+}
+
+$('new-playlist-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = $('new-playlist-name').value.trim();
+  if (!name) { $('new-playlist-name').focus(); return; }
+  const id = state.saveVideo;
+  let pl;
+  try {
+    pl = store.createPlaylist(name, id ? '' : $('new-playlist-category').value.trim());
+    if (id) store.addToPlaylist(pl.uid, [id]);
+    requestPersistentStorage();
+  } catch (err) {
+    toast(err.message, { error: true });
+    return;
+  }
+  $('new-playlist-name').value = '';
+  if (id) {
+    renderSaveDialog();
+    toast(`Saved to \u201c${pl.title}\u201d`);
+    return;
+  }
+  saveDialog.close();
+  state.open.add(pl.uid);
+  renderLibrary();
+  if (state.watching) backToLibrary();
+  requestAnimationFrame(() => document.querySelector(`.item[data-uid="${pl.uid}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  toast(`Created \u201c${pl.title}\u201d`);
+});
 
 // ---------------------------------------------------------------------------
 // Backups
@@ -641,7 +892,8 @@ menuBtn.addEventListener('click', (e) => {
 document.addEventListener('click', (e) => { if (!menu.contains(e.target)) closeMenu(); });
 menu.addEventListener('click', (e) => {
   const action = e.target.closest('[data-action]')?.dataset.action;
-  if (action === 'export') exportBackup();
+  if (action === 'new-playlist') openSave(null);
+  else if (action === 'export') exportBackup();
   else if (action === 'import') { closeMenu(); $('import-file').click(); }
   else if (action === 'install') install();
   else if (action === 'settings') openSettings();
@@ -654,7 +906,8 @@ menu.addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') { closeMenu(); menuBtn.focus(); }
 });
 
-$('add-btn').addEventListener('click', openAdd);
+$('add-btn').addEventListener('click', () => openAdd());
+$('save-btn').addEventListener('click', () => openSave(state.currentId));
 
 // ---------------------------------------------------------------------------
 // Watch page
@@ -707,7 +960,7 @@ function showWatch(id, uid) {
   document.title = meta ? `${meta.title} \u00b7 My Tube` : 'My Tube';
   if (!meta) queueTitle(id);
 
-  const from = entry && entry.type === 'playlist' ? `Playlist: ${entry.title}` : '';
+  const from = entry && (entry.type === 'playlist' || entry.type === 'custom') ? `${TYPE_LABEL[entry.type]}: ${entry.title}` : '';
   $('watch-meta').replaceChildren(
     ...[meta && meta.channel, from].filter(Boolean).flatMap((t) => [t, ' \u00b7 ']),
     el('a', { href: watchUrl(id), target: '_blank', rel: 'noopener' }, 'Open on YouTube'),

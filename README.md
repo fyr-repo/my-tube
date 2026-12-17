@@ -22,9 +22,19 @@ On iPhone and iPad, the home-screen app has **its own storage, separate from Saf
   - a **channel ID** (`UC…`) or a `youtube.com/channel/UC…` link. To find a channel's ID on YouTube: channel page → *…more* → *Share channel* → *Copy channel ID*.
   - `## Heading` lines set the category for the lines after them. The optional *Category* field does the same for the whole batch.
 - **The accordion:** tap an entry to open it, then tap a video to watch. Playlists show all their videos (up to 200). Channels show their latest 200 long-form uploads; Shorts aren't included.
-- **↻** re-reads a playlist or channel. Lists also refresh by themselves when you open them, if they're more than 6 hours old.
+- **↻** re-reads a YouTube playlist or channel. Lists also refresh by themselves when you open them, if they're more than 6 hours old.
 - **🗑** removes an entry, with **Undo** in the message that pops up.
 - **Watch page:** Up next plays the rest of the entry, then the following entries. Turn *Autoplay* off to stop after each video.
+
+### Your own playlists
+
+- **Create one:** use **⋯ → New playlist**, or the *New playlist* box in the Save dialog. Give it a name and, optionally, a category. It appears in the accordion marked **My playlist**.
+- **Add videos:**
+  - Tap the **save button** (a list with a +) next to any video in your library, or **Save to playlist** on the watch page. Tick or untick playlists, or create a new one right there.
+  - Or open the playlist and tap **Add videos** to paste links. A video link adds that video; a YouTube playlist link adds all its videos. Channels can't go into your own playlists.
+- **Play** starts from the top. Up next follows your order.
+- **Edit** lets you rename it, change its category, move videos up and down, and remove them (with Undo). **🗑** deletes the whole playlist (also with Undo).
+- Your playlists are saved on the device like everything else and are included in backups. Importing with *Merge* adds any videos a playlist is missing.
 
 ### Channel @handles
 
@@ -60,9 +70,9 @@ Plain static files in `site/`, with no build step and no backend:
 | File | Role |
 |---|---|
 | `index.html`, `styles.css` | The page, built for phones first. |
-| `app.js` | Accordion, Add popup, menu, backups, install, watch page. |
+| `app.js` | Accordion, Add popup, your own playlists, menu, backups, install, watch page. |
 | `youtube.js` | Link parsing and YouTube lookups: oEmbed for titles; a hidden embedded player's `getPlaylist()` for playlist and channel video lists (a channel's long-form uploads playlist is `UULF` + its ID); the Data API only for @handles when a key is set. |
-| `store.js` | localStorage, title cache, undo, backup format and checks. |
+| `store.js` | localStorage (library and your own playlists), title cache, undo, backup format and checks. |
 | `sw.js`, `manifest.webmanifest`, `icons/` | What makes it installable and able to open offline. |
 
 `.github/workflows/deploy.yml` publishes `site/` to GitHub Pages on every push to `main`.

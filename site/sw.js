@@ -2,7 +2,7 @@
 // The app's own files are network-first (updates show up as soon as you're online)
 // with the cache as a fallback. YouTube, thumbnails and APIs are never cached.
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const CACHE = `mytube-${VERSION}`;
 const SHELL = [
   './', 'index.html', 'app.js', 'youtube.js', 'store.js', 'styles.css', 'manifest.webmanifest',
