@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>My Tube</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='2' y='6' width='28' height='20' rx='6' fill='%23e5484d'/><path d='M13 11v10l9-5z' fill='white'/></svg>">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/" id="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="6" width="28" height="20" rx="6"/><path d="M13 11v10l9-5z"/></svg>
+      <span id="site-title">My Tube</span>
+    </a>
+    <label class="search">
+      <span class="visually-hidden">Search videos</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="search" type="search" placeholder="Search titles, channels, playlists" autocomplete="off">
+    </label>
+  </header>
+
+  <div id="notices"></div>
+
+  <main>
+    <section id="library-view">
+      <nav id="chips" class="chips" aria-label="Categories"></nav>
+      <div id="library"></div>
+    </section>
+
+    <section id="player-view" hidden>
+      <div class="watch">
+        <div class="watch-main">
+          <button class="back" id="back" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+            Library
+          </button>
+          <div class="player-frame"><div id="player"></div></div>
+          <div id="player-error" class="player-error" hidden></div>
+          <h1 id="watch-title" class="watch-title"></h1>
+          <p id="watch-meta" class="watch-meta"></p>
+        </div>
+        <aside class="up-next">
+          <div class="up-next-head">
+            <h2>Up next</h2>
+            <label class="toggle"><input type="checkbox" id="autoplay"> Autoplay</label>
+          </div>
+          <ol id="up-next-list"></ol>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Videos play in YouTube's embedded player. By watching you agree to the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener">YouTube Terms of Service</a>.</span>
+    <span id="updated"></span>
+  </footer>
+
+  <script src="app.js"></script>
+  <script src="https://www.youtube.com/iframe_api" async></script>
+</body>
+</html>
