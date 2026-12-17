@@ -2,31 +2,51 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0e0e12">
+  <meta name="description" content="A personal library of YouTube videos, playlists and channels.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="My Tube">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>My Tube</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='2' y='6' width='28' height='20' rx='6' fill='%23e5484d'/><path d='M13 11v10l9-5z' fill='white'/></svg>">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="#/" id="brand">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="6" width="28" height="20" rx="6"/><path d="M13 11v10l9-5z"/></svg>
-      <span id="site-title">My Tube</span>
+      <img src="icons/icon.svg" alt="" width="30" height="30">
+      <span>My Tube</span>
     </a>
-    <label class="search">
-      <span class="visually-hidden">Search videos</span>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="search" type="search" placeholder="Search titles, channels, playlists" autocomplete="off">
-    </label>
+    <div class="topbar-actions">
+      <button id="add-btn" class="btn btn-primary" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Add</span>
+      </button>
+      <div class="menu-wrap">
+        <button id="menu-btn" class="btn btn-icon" type="button" aria-label="More options" aria-haspopup="menu" aria-expanded="false" aria-controls="menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+        </button>
+        <div id="menu" class="menu" role="menu" hidden>
+          <button type="button" role="menuitem" data-action="export">Export backup</button>
+          <button type="button" role="menuitem" data-action="import">Import backup</button>
+          <button type="button" role="menuitem" data-action="install" id="install-item">Install app</button>
+          <button type="button" role="menuitem" data-action="settings">Settings</button>
+        </div>
+      </div>
+    </div>
   </header>
 
-  <div id="notices"></div>
-
   <main>
-    <section id="library-view">
-      <nav id="chips" class="chips" aria-label="Categories"></nav>
+    <section id="library-view" aria-label="Library">
       <div id="library"></div>
+      <p id="backup-status" class="backup-status"></p>
     </section>
 
     <section id="player-view" hidden>
@@ -37,9 +57,10 @@
             Library
           </button>
           <div class="player-frame"><div id="player"></div></div>
-          <div id="player-error" class="player-error" hidden></div>
+          <div id="player-error" class="callout warn" hidden></div>
           <h1 id="watch-title" class="watch-title"></h1>
           <p id="watch-meta" class="watch-meta"></p>
+          <div id="ad-tip"></div>
         </div>
         <aside class="up-next">
           <div class="up-next-head">
@@ -52,12 +73,88 @@
     </section>
   </main>
 
-  <footer class="footer">
-    <span>Videos play in YouTube's embedded player. By watching you agree to the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener">YouTube Terms of Service</a>.</span>
-    <span id="updated"></span>
-  </footer>
+  <!-- Add popup -->
+  <dialog id="add-dialog" class="sheet" aria-labelledby="add-title">
+    <form id="add-form" novalidate>
+      <div class="sheet-head">
+        <h2 id="add-title">Add to library</h2>
+        <button type="button" class="btn btn-icon" data-close aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <label class="field-label" for="add-text">Paste YouTube links, one per line</label>
+      <textarea id="add-text" rows="5" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+        placeholder="https://youtu.be/…&#10;https://www.youtube.com/playlist?list=…&#10;UCxxxxxxxxxxxxxxxxxxxxxx"></textarea>
+      <label class="field-label" for="add-category">Category <span class="muted">(optional)</span></label>
+      <input id="add-category" type="text" list="category-list" autocomplete="off" placeholder="e.g. Music">
+      <datalist id="category-list"></datalist>
+      <p class="hint">
+        Videos, playlists, channel IDs or <code>/channel/UC…</code> links.
+        <span id="handle-hint">Channel <code>@handles</code> need an API key (Settings), or copy the channel ID from the channel page: <em>…more → Share channel → Copy channel ID</em>.</span>
+      </p>
+      <div id="add-status" class="add-status" role="status" aria-live="polite"></div>
+      <div class="sheet-foot">
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="add-submit">Add</button>
+      </div>
+    </form>
+  </dialog>
 
-  <script src="app.js"></script>
-  <script src="https://www.youtube.com/iframe_api" async></script>
+  <!-- Import confirm -->
+  <dialog id="import-dialog" class="sheet" aria-labelledby="import-title">
+    <div class="sheet-head">
+      <h2 id="import-title">Import backup</h2>
+      <button type="button" class="btn btn-icon" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p id="import-summary"></p>
+    <ul class="choice-notes">
+      <li><strong>Merge</strong> adds the entries you don't have yet.</li>
+      <li><strong>Replace</strong> deletes your current library and uses the backup instead.</li>
+    </ul>
+    <div class="sheet-foot">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="button" class="btn" id="import-replace">Replace</button>
+      <button type="button" class="btn btn-primary" id="import-merge">Merge</button>
+    </div>
+  </dialog>
+
+  <!-- Settings -->
+  <dialog id="settings-dialog" class="sheet" aria-labelledby="settings-title">
+    <form id="settings-form" novalidate>
+      <div class="sheet-head">
+        <h2 id="settings-title">Settings</h2>
+        <button type="button" class="btn btn-icon" data-close aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <label class="field-label" for="api-key">YouTube API key <span class="muted">(optional)</span></label>
+      <input id="api-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza…">
+      <p class="hint">Only needed to add channels by <code>@handle</code> or name. The key stays on this device and is not included in backups. How to get one: Google Cloud Console → enable <em>YouTube Data API v3</em> → Credentials → Create API key.</p>
+      <p id="storage-info" class="hint"></p>
+      <div class="sheet-foot">
+        <button type="button" class="btn" id="api-key-clear">Clear key</button>
+        <button type="submit" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Install instructions (browsers without an install prompt) -->
+  <dialog id="install-dialog" class="sheet" aria-labelledby="install-title">
+    <div class="sheet-head">
+      <h2 id="install-title">Install My Tube</h2>
+      <button type="button" class="btn btn-icon" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="install-steps"></div>
+    <div class="sheet-foot">
+      <button type="button" class="btn btn-primary" data-close>Got it</button>
+    </div>
+  </dialog>
+
+  <input type="file" id="import-file" accept="application/json,.json" hidden>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

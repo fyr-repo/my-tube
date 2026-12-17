@@ -1,71 +1,74 @@
 # My Tube
 
-A personal YouTube library. You list videos, playlists and channels in [`videos.md`](videos.md). GitHub Actions turns that list into a static site on GitHub Pages, and videos play in YouTube's official embedded player.
+A personal library of YouTube videos, playlists and channels that you can install as an app on iPhone, iPad, Android and desktop. Everything is stored in your browser (localStorage). There is no server and no account, and backups are plain files you export and import.
 
-## Adding videos
+**App:** https://fyr-repo.github.io/my-tube/
 
-Edit `videos.md` (on github.com with the pencil icon, or locally), then commit and push. The site rebuilds in about a minute.
+## Install it
 
-```md
-# My Tube              ← site name
-
-## Music               ← category
-- https://www.youtube.com/watch?v=VIDEO_ID
-- https://www.youtube.com/playlist?list=PLAYLIST_ID
-
-## Learning
-- @3blue1brown
-- https://www.youtube.com/@veritasium
-- Kurzgesagt
-```
-
-| You paste | You get |
+| Device | How |
 |---|---|
-| Video link (`watch?v=`, `youtu.be/`, `/shorts/`, `/live/`) | That video |
-| Playlist link (`youtube.com/playlist?list=…`) | The playlist's videos |
-| Channel link (`/@name`, `/channel/UC…`, `/c/…`, `/user/…`), `@handle`, or `- Channel Name` | The channel's latest uploads |
+| **Android** (Chrome) | Open the app → **⋯ → Install app** (or Chrome's menu → *Install app*). |
+| **iPhone / iPad** | Open the app in **Safari** → **Share** → **Add to Home Screen** → **Add**. |
+| **Desktop** (Chrome, Edge) | **⋯ → Install app**, or the install icon in the address bar. Mac Safari: *File → Add to Dock*. |
 
-- A link copied while watching a playlist (`watch?v=…&list=…`) counts as a single video. To add the whole playlist, use the playlist page's link.
-- Sentences without links are ignored. So is anything inside `<!-- -->`.
-- If a line can't be loaded, the site shows a banner listing it, and the Actions run shows a warning on that line.
-- The workflow also runs daily, so new uploads from your channels appear without a push. GitHub pauses scheduled runs after 60 days with no commits; any push turns them back on.
+On iPhone and iPad, the home-screen app has **its own storage, separate from Safari**. If you added things in Safari first, export a backup there and import it in the app.
 
-## How many videos per playlist or channel
+## Use it
 
-With no setup, the build uses YouTube's public feeds: **15** videos per playlist and the **15** latest uploads per channel.
+- **+ Add** opens a popup. Paste one item per line:
+  - a **video** link (`watch?v=`, `youtu.be/`, `/shorts/`, `/live/`)
+  - a **playlist** link (`youtube.com/playlist?list=…`)
+  - a **channel ID** (`UC…`) or a `youtube.com/channel/UC…` link. To find a channel's ID on YouTube: channel page → *…more* → *Share channel* → *Copy channel ID*.
+  - `## Heading` lines set the category for the lines after them. The optional *Category* field does the same for the whole batch.
+- **The accordion:** tap an entry to open it, then tap a video to watch. Playlists show all their videos (up to 200). Channels show their latest 200 long-form uploads; Shorts aren't included.
+- **↻** re-reads a playlist or channel. Lists also refresh by themselves when you open them, if they're more than 6 hours old.
+- **🗑** removes an entry, with **Undo** in the message that pops up.
+- **Watch page:** Up next plays the rest of the entry, then the following entries. Turn *Autoplay* off to stop after each video.
 
-To get more (up to 200 per playlist, 50 per channel), add a free YouTube Data API key:
+### Channel @handles
+
+A browser can't turn an `@handle` into a channel ID without help. Either paste the channel ID instead, or add a free **YouTube Data API key** in **⋯ → Settings**:
 
 1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable **YouTube Data API v3**.
-2. Under *Credentials*, create an **API key**. Restrict it to the YouTube Data API v3.
-3. In this repo, go to *Settings → Secrets and variables → Actions → New repository secret*. Name it `YOUTUBE_API_KEY`.
-4. Re-run the workflow from the *Actions* tab, or push any change.
+2. Under *Credentials*, create an **API key**. Restricting it to the YouTube Data API v3 and to `https://fyr-repo.github.io/*` is a good idea.
+3. Paste it in Settings. It stays on that device and is never included in backups.
 
-The key lives only in GitHub's secrets. It is never written to the site.
+## Backups and moving between devices
+
+- **⋯ → Export backup** saves `my-tube-backup-YYYY-MM-DD.json`. On phones it opens the share sheet, so you can save it to Files or Drive, or AirDrop it.
+- **⋯ → Import backup** reads that file, then asks:
+  - **Merge** adds only the entries you don't have.
+  - **Replace** swaps your whole library for the backup, with Undo.
+- The bottom of the library shows when you last backed up.
+
+Your library lives only in that browser or app on that device. Clearing site data, uninstalling the app, or (in Safari) not visiting for about 7 days can erase it. Export a backup now and then.
 
 ## Ad-free playback
 
-Premium works through the embedded player: if you are signed in to YouTube in the same browser, videos play without ads. If you see ads:
+Videos play in YouTube's official embedded player. If you're signed in to YouTube in the same browser with a Premium account, they play without ads:
 
-- Sign in at youtube.com in this browser (not in a private window).
-- Allow youtube.com cookies on this site. Safari's *Prevent cross-site tracking*, Firefox's strict tracking protection (the shield icon) and ad blockers can make the player act signed-out.
+- **Desktop and Android (Chrome):** works when you're signed in to youtube.com in that browser. Private windows, ad blockers and strict tracking protection (Firefox's shield icon, Safari's cross-site tracking prevention) can make the player act signed out.
+- **iPhone and iPad:** Apple's browser engine blocks the cookies the embedded player needs by default, so ads will probably appear. Turning off *Settings → Safari → Prevent Cross-Site Tracking* may help in Safari. Inside the home-screen app it's untested.
 
-Google doesn't formally promise ad-free playback for embeds, but signed-in Premium playback is how it behaves in practice.
+Google doesn't formally promise ad-free playback for embedded videos, so treat this as how it behaves in practice.
 
-## Running locally
+## How it works
 
-```sh
-node scripts/build.mjs                    # reads videos.md, writes _site/
-python3 -m http.server 8000 -d _site     # open http://localhost:8000
-```
+Plain static files in `site/`, with no build step and no backend:
 
-The site must be opened over `http://`. YouTube refuses to play embeds on `file://` pages (error 153).
+| File | Role |
+|---|---|
+| `index.html`, `styles.css` | The page, built for phones first. |
+| `app.js` | Accordion, Add popup, menu, backups, install, watch page. |
+| `youtube.js` | Link parsing and YouTube lookups: oEmbed for titles; a hidden embedded player's `getPlaylist()` for playlist and channel video lists (a channel's long-form uploads playlist is `UULF` + its ID); the Data API only for @handles when a key is set. |
+| `store.js` | localStorage, title cache, undo, backup format and checks. |
+| `sw.js`, `manifest.webmanifest`, `icons/` | What makes it installable and able to open offline. |
 
-## Files
+`.github/workflows/deploy.yml` publishes `site/` to GitHub Pages on every push to `main`.
 
-- `videos.md`: your list (the only file you need to edit)
-- `scripts/build.mjs`: looks up each entry and writes `_site/videos.json`. Node 22, no dependencies.
-- `site/`: the page (`index.html`, `styles.css`, `app.js`)
-- `.github/workflows/deploy.yml`: builds and deploys to GitHub Pages on every push to `main`, daily, and on demand
+**Run locally:** `python3 -m http.server 8000 -d site`, then open http://localhost:8000. It must be `http://`, not a `file://` page, for YouTube's player and the service worker to work.
+
+**After changing files**, bump `VERSION` in `site/sw.js` so installed apps drop the old cached copy.
 
 Videos are embedded, never downloaded. Playback is subject to the [YouTube Terms of Service](https://www.youtube.com/t/terms).
