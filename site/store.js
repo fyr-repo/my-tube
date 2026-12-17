@@ -5,10 +5,16 @@ import { VIDEO_ID, CHANNEL_ID } from './youtube.js';
 const LIB_KEY = 'mytube.library';
 const TITLES_KEY = 'mytube.titles';
 const API_KEY_KEY = 'mytube.apiKey';
+// Per-video marks live under their own key, so an older copy of the app in another
+// tab (which rewrites the library without knowing about marks) can't drop them.
+const MARKS_KEY = 'mytube.marks';
 const SCHEMA = 2; // 2 added your own playlists ("custom" entries)
 const MAX_TITLES = 5000;
 const MAX_CUSTOM_VIDEOS = 1000;
 const TYPES = new Set(['video', 'playlist', 'channel', 'custom']);
+export const STATUSES = ['pending', 'completed'];
+export const PRIORITIES = ['high', 'medium', 'low'];
+const MAX_MARKS = 20000;
 
 const blank = () => ({
   v: SCHEMA,
@@ -76,8 +82,25 @@ function normalize(data) {
   };
 }
 
+/** Marks: { videoId: { s: status, p: priority, t: when last changed } }. */
+function cleanMarks(data) {
+  const out = {};
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return out;
+  for (const [id, m] of Object.entries(data).slice(0, MAX_MARKS)) {
+    if (!VIDEO_ID.test(id) || !m || typeof m !== 'object') continue;
+    const mark = {};
+    if (STATUSES.includes(m.s)) mark.s = m.s;
+    if (PRIORITIES.includes(m.p)) mark.p = m.p;
+    if (!mark.s && !mark.p) continue;
+    mark.t = Number.isFinite(m.t) ? m.t : 0;
+    out[id] = mark;
+  }
+  return out;
+}
+
 let lib = normalize(read(LIB_KEY, null));
 let titles = read(TITLES_KEY, {}) || {};
+let marks = cleanMarks(read(MARKS_KEY, {}));
 const listeners = new Set();
 
 function emit() { listeners.forEach((fn) => fn()); }
@@ -87,6 +110,7 @@ function save() { write(LIB_KEY, lib); emit(); }
 window.addEventListener('storage', (e) => {
   if (e.key === LIB_KEY || e.key === null) { lib = normalize(read(LIB_KEY, null)); emit(); }
   if (e.key === TITLES_KEY || e.key === null) titles = read(TITLES_KEY, {}) || {};
+  if (e.key === MARKS_KEY || e.key === null) { marks = cleanMarks(read(MARKS_KEY, {})); emit(); }
 });
 
 export const store = {
@@ -187,6 +211,32 @@ export const store = {
     save();
   },
 
+  // -------------------------------------------------------------------------
+  // Marks on single videos: a status (pending / completed) and a priority (high / medium / low).
+  // They belong to the video, so they show wherever that video appears.
+
+  /** { status, priority }, each '' when unset. */
+  mark(id) {
+    const m = marks[id];
+    return { status: (m && m.s) || '', priority: (m && m.p) || '' };
+  },
+
+  /** patch: { status } and/or { priority }; '' or null clears it. */
+  setMark(id, patch) {
+    if (!VIDEO_ID.test(id)) return;
+    const next = { ...(marks[id] || {}) };
+    if ('status' in patch) { if (STATUSES.includes(patch.status)) next.s = patch.status; else delete next.s; }
+    if ('priority' in patch) { if (PRIORITIES.includes(patch.priority)) next.p = patch.priority; else delete next.p; }
+    const before = marks;
+    marks = { ...marks };
+    if (next.s || next.p) marks[id] = { ...next, t: Date.now() };
+    else delete marks[id];
+    try { write(MARKS_KEY, marks); } catch (err) { marks = before; throw err; }
+    emit();
+  },
+
+  marksSnapshot() { return JSON.parse(JSON.stringify(marks)); },
+
   setting(key) { return lib.settings[key]; },
   setSetting(key, value) { lib.settings[key] = value; write(LIB_KEY, lib); },
 
@@ -227,6 +277,8 @@ export const store = {
       exportedAt: new Date().toISOString(),
       entries: lib.entries.map(({ type, ref, category, title, channel, videos, fetchedAt, addedAt }) =>
         ({ type, ref, category, title, channel, videos, fetchedAt, addedAt })),
+      // Older versions of the app ignore this field, so it needs no new version number.
+      ...(Object.keys(marks).length ? { marks: this.marksSnapshot() } : {}),
     };
   },
 
@@ -240,15 +292,31 @@ export const store = {
     if (data.version > SCHEMA) throw new Error('That backup comes from a newer version of My Tube. Reload the app and try again.');
     const entries = data.entries.map(cleanEntry).filter(Boolean);
     if (!entries.length) throw new Error('That backup has no entries in it.');
-    return { exportedAt: typeof data.exportedAt === 'string' ? data.exportedAt : null, entries, skipped: data.entries.length - entries.length };
+    return {
+      exportedAt: typeof data.exportedAt === 'string' ? data.exportedAt : null,
+      entries,
+      skipped: data.entries.length - entries.length,
+      marks: cleanMarks(data.marks),
+    };
   },
 
   /**
    * mode: 'merge' adds entries you don't have (and, for your own playlists that
-   * are already here, the videos they're missing); 'replace' swaps the whole library.
+   * are already here, the videos they're missing) and marks for videos you haven't
+   * marked; 'replace' swaps the whole library, marks included.
    */
   importBackup(parsed, mode) {
     const incoming = parsed.entries.map((e) => ({ ...e, videos: [...e.videos], uid: newUid() }));
+    const incomingMarks = parsed.marks || {};
+    let marked = 0;
+    if (mode === 'replace') {
+      marks = { ...incomingMarks };
+      marked = Object.keys(marks).length;
+    } else {
+      marks = { ...marks };
+      for (const [id, m] of Object.entries(incomingMarks)) if (!marks[id]) { marks[id] = { ...m }; marked++; }
+    }
+    write(MARKS_KEY, marks);
     if (mode === 'replace') lib.entries = [];
     let added = 0;
     for (const e of incoming) {
@@ -259,7 +327,7 @@ export const store = {
       }
     }
     save();
-    return { added, skipped: incoming.length - added };
+    return { added, skipped: incoming.length - added, marked };
   },
 };
 

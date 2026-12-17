@@ -35,11 +35,25 @@ A web app can't keep playing once it's closed, and YouTube's embedded player sto
 - a video from one of your own playlists opens with the next videos (up to 50) as a temporary YouTube list, starting from the beginning of the video;
 - on iPhone and iPad it uses the YouTube app's own link (`youtube://`); on Android it opens the app, or the website if the app isn't installed; on a computer it opens youtube.com in a new tab.
 
+### Pending, completed and priority
+
+Every video has a **⋯** button. It opens a sheet where you set:
+
+- **Status:** None, **Pending** (to watch) or **Completed** (watched). Nothing changes by itself; you mark videos yourself.
+- **Priority:** None, **High**, **Medium** or **Low**.
+- **Save to playlist**, which used to be its own button.
+
+On the watch page, **Mark** opens the same sheet. Marks belong to the video, so a video shows the same tags wherever it appears. Completed videos are dimmed.
+
+The **filter bar** above the library (**All · Pending · Completed · Priority**, with counts) shows the matching videos from across your library. The Priority list is sorted High, Medium, Low. **Play all** plays the list, and Up next follows it. If you change a video's marks while watching, Up next doesn't reshuffle; it updates the next time you start the list.
+
+Marks are saved on the device and included in backups. Importing with *Merge* adds marks for videos you haven't marked; *Replace* swaps them too, with Undo.
+
 ### Your own playlists
 
 - **Create one:** use **⋯ → New playlist**, or the *New playlist* box in the Save dialog. Give it a name and, optionally, a category. It appears in the accordion marked **My playlist**.
 - **Add videos:**
-  - Tap the **save button** (a list with a +) next to any video in your library, or **Save to playlist** on the watch page. Tick or untick playlists, or create a new one right there.
+  - Tap **⋯ → Save to playlist** next to any video in your library, or **Save to playlist** on the watch page. Tick or untick playlists, or create a new one right there.
   - Or open the playlist and tap **Add videos** to paste links. A video link adds that video; a YouTube playlist link adds all its videos. Channels can't go into your own playlists.
 - **Play** starts from the top. Up next follows your order.
 - **Edit** lets you rename it, change its category, move videos up and down, and remove them (with Undo). **🗑** deletes the whole playlist (also with Undo).

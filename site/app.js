@@ -2,13 +2,23 @@ import {
   parseInput, resolveItem, refreshVideos, videoMeta, loadYT, thumbUrl, watchUrl, sourceUrl,
   youtubeLink, uploadsList,
 } from './youtube.js';
-import { store, requestPersistentStorage } from './store.js';
+import { store, requestPersistentStorage, PRIORITIES } from './store.js';
 
 const $ = (id) => document.getElementById(id);
 const STALE_MS = 6 * 60 * 60 * 1000; // re-read playlist/channel lists older than this when opened
 const UP_NEXT_COUNT = 25;
 const TYPE_LABEL = { video: 'Video', playlist: 'Playlist', channel: 'Channel', custom: 'My playlist' };
 const isYouTubeList = (e) => e.type === 'playlist' || e.type === 'channel';
+const STATUS_LABEL = { pending: 'Pending', completed: 'Completed' };
+const PRIORITY_LABEL = { high: 'High', medium: 'Medium', low: 'Low' };
+// The filter bar above the library, and the lists it opens (also used in watch links).
+const FILTERS = [['all', 'All'], ['pending', 'Pending'], ['completed', 'Completed'], ['priority', 'Priority']];
+const LIST_LABEL = { pending: 'Pending videos', completed: 'Completed videos', priority: 'Priority videos' };
+const LIST_EMPTY = {
+  pending: 'Nothing pending. Tap \u22ef next to any video to mark it Pending.',
+  completed: 'Nothing completed yet. Tap \u22ef next to a video, or Mark on the watch page, to mark it Completed.',
+  priority: 'No priorities yet. Tap \u22ef next to any video to give it High, Medium or Low priority.',
+};
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const ICON_PATHS = {
   chevron: 'M9 6l6 6-6 6',
@@ -20,6 +30,9 @@ const ICON_PATHS = {
   up: 'M12 19V5M6 11l6-6 6 6',
   down: 'M12 5v14M6 13l6 6 6-6',
   close: 'M6 6l12 12M18 6L6 18',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  flag: 'M5 21V4h12l-2.5 4 2.5 4H5',
+  check: 'M5 12.5l4.5 4.5L19 7',
 };
 
 const state = {
@@ -28,6 +41,10 @@ const state = {
   editing: new Set(), // your own playlists in edit mode
   addTarget: null, // uid of your playlist the Add popup adds to (null = the library)
   saveVideo: null, // video the Save dialog is for (null = just creating a playlist)
+  markVideo: null, // video the Mark dialog is for
+  filter: 'all', // library filter: all | pending | completed | priority
+  list: null, // the filtered list being watched (null = the whole library)
+  listItems: [], // that list as it was when you started watching it
   watching: false,
   fromLibrary: false,
   loadedLibrary: false,
@@ -159,26 +176,46 @@ function paintTitle(id, meta) {
   }
 }
 
-function videoRow(id, uid, { cls = 'row', observer = libraryObserver, onclick, actions } = {}) {
-  const row = videoLink(id, uid, { cls, observer, onclick });
+function videoRow(id, uid, { cls = 'row', observer = libraryObserver, onclick, actions, list = null } = {}) {
+  const row = videoLink(id, uid, { cls, observer, onclick, list });
   if (!actions) return row;
   return el('div', { class: 'row-wrap', 'data-row': id }, row, el('div', { class: 'row-actions' }, actions));
 }
 
-function saveButton(id) {
+/** The ⋯ button on a video row: status, priority and Save to playlist. */
+function optionsButton(id) {
   return el('button', {
-    type: 'button', class: 'btn btn-icon btn-ghost', title: 'Save to playlist', 'aria-label': 'Save to playlist',
-    onclick: () => openSave(id),
-  }, icon('save'));
+    type: 'button', class: 'btn btn-icon btn-ghost', title: 'Mark or save',
+    'aria-label': 'Mark or save this video', 'aria-haspopup': 'dialog', 'data-act': 'options',
+    onclick: () => openVideo(id),
+  }, icon('more'));
 }
 
-function videoLink(id, uid, { cls, observer, onclick }) {
+/** Small tags for a video's priority and status, or null when it has neither. */
+function markTags(mark, cls = 'row-tags') {
+  if (!mark.status && !mark.priority) return null;
+  return el('span', { class: cls },
+    mark.priority
+      ? el('span', { class: `tag tag-${mark.priority}`, title: `${PRIORITY_LABEL[mark.priority]} priority` }, icon('flag'), PRIORITY_LABEL[mark.priority])
+      : null,
+    mark.status === 'completed' ? el('span', { class: 'tag tag-completed' }, icon('check'), 'Completed') : null,
+    mark.status === 'pending' ? el('span', { class: 'tag tag-pending' }, 'Pending') : null,
+  );
+}
+
+function watchHash(id, uid, list = null) {
+  return `#/watch/${id}${uid ? `/${uid}` : ''}${uid && list ? `/${list}` : ''}`;
+}
+
+function videoLink(id, uid, { cls, observer, onclick, list }) {
   const cached = store.title(id);
-  const row = el('a', { class: cls, href: `#/watch/${id}/${uid}`, 'data-vid': id, onclick },
+  const mark = store.mark(id);
+  const row = el('a', { class: `${cls}${mark.status === 'completed' ? ' done' : ''}`, href: watchHash(id, uid, list), 'data-vid': id, onclick },
     el('span', { class: 'thumb' }, el('img', { src: thumbUrl(id), alt: '', loading: 'lazy', decoding: 'async' })),
     el('span', { class: 'row-text' },
       el('span', { class: 'row-title' }, cached ? cached.title : '\u00a0'),
       el('span', { class: 'row-meta' }, cached ? cached.channel : ''),
+      markTags(mark),
     ),
   );
   if (!cached) {
@@ -201,6 +238,14 @@ function renderLibrary() {
   libraryObserver = makeObserver();
   const entries = store.entries;
   const root = $('library');
+
+  const videos = libraryVideos();
+  renderFilters(videos);
+  if (entries.length && state.filter !== 'all') {
+    renderList(root, videos, state.filter);
+    renderBackupStatus();
+    return;
+  }
 
   if (!entries.length) {
     root.replaceChildren(
@@ -238,6 +283,73 @@ function renderLibrary() {
   renderBackupStatus();
 }
 
+/** Every video in the library once, in library order, with the first entry it's in. */
+function libraryVideos() {
+  const seen = new Map();
+  for (const e of store.entries) for (const id of e.videos) if (!seen.has(id)) seen.set(id, e.uid);
+  return [...seen].map(([id, uid]) => ({ id, uid }));
+}
+
+/** The videos in a filtered list. Priority goes High, Medium, Low, each in library order. */
+function filterVideos(videos, list) {
+  if (list === 'priority') {
+    const rank = (q) => PRIORITIES.indexOf(store.mark(q.id).priority);
+    return videos.filter((q) => store.mark(q.id).priority).sort((a, b) => rank(a) - rank(b));
+  }
+  return videos.filter((q) => store.mark(q.id).status === list);
+}
+
+// The chips are built once and updated in place, so keyboard focus stays on them.
+function renderFilters(videos) {
+  const bar = $('filters');
+  bar.hidden = !store.entries.length;
+  if (bar.hidden) return;
+  const counts = { pending: 0, completed: 0, priority: 0 };
+  for (const { id } of videos) {
+    const m = store.mark(id);
+    if (m.status) counts[m.status]++;
+    if (m.priority) counts.priority++;
+  }
+  if (!bar.children.length) {
+    bar.append(...FILTERS.map(([key, label]) => el('button', {
+      type: 'button', class: 'chip', 'data-filter': key,
+      onclick: () => {
+        if (state.filter === key) return;
+        state.filter = key;
+        renderLibrary();
+        window.scrollTo(0, 0);
+      },
+    }, label, key === 'all' ? null : el('span', { class: 'chip-count' }))));
+  }
+  for (const chip of bar.children) {
+    const key = chip.dataset.filter;
+    chip.setAttribute('aria-pressed', String(state.filter === key));
+    const count = chip.querySelector('.chip-count');
+    if (count) count.textContent = counts[key];
+  }
+}
+
+function renderList(root, videos, list) {
+  const items = filterVideos(videos, list);
+  const head = el('div', { class: 'list-head' },
+    el('h2', {}, LIST_LABEL[list], el('span', { class: 'muted' }, ` \u00b7 ${items.length}`)),
+    items.length ? el('a', { class: 'btn btn-sm', href: watchHash(items[0].id, items[0].uid, list) }, icon('play'), 'Play all') : null,
+  );
+  if (!items.length) {
+    root.replaceChildren(head, el('p', { class: 'list-empty' }, LIST_EMPTY[list]));
+    return;
+  }
+  const rows = (group) => el('div', { class: 'list-box' },
+    group.map((q) => videoRow(q.id, q.uid, { list, actions: [optionsButton(q.id)] })));
+  if (list !== 'priority') { root.replaceChildren(head, rows(items)); return; }
+  root.replaceChildren(head, ...PRIORITIES.flatMap((level) => {
+    const group = items.filter((q) => store.mark(q.id).priority === level);
+    return group.length
+      ? [el('section', { class: 'group' }, el('h2', { class: 'group-label' }, `${PRIORITY_LABEL[level]} priority`), rows(group))]
+      : [];
+  }));
+}
+
 function countLabel(entry) {
   const n = entry.videos.length;
   if (entry.type === 'video') return '';
@@ -260,6 +372,7 @@ function entryItem(entry) {
         el('span', { class: `badge badge-${entry.type}` }, TYPE_LABEL[entry.type]),
         el('span', { class: 'item-title' }, entry.title || TYPE_LABEL[entry.type]),
         sub ? el('span', { class: 'item-sub' }, sub) : null,
+        entry.type === 'video' ? markTags(store.mark(entry.ref), 'item-tags') : null,
         entry.error ? el('span', { class: 'item-error' }, `Couldn\u2019t update: ${entry.error}`) : null,
       ),
       el('span', { class: 'chevron' }, icon('chevron')),
@@ -276,7 +389,7 @@ function entryItem(entry) {
     if (!current.videos.length) {
       panel.append(el('p', { class: 'panel-note' }, state.refreshing.has(uid) ? 'Loading videos\u2026' : 'No videos to show.'));
     } else {
-      panel.append(...current.videos.map((id) => videoRow(id, uid, { actions: [saveButton(id)] })));
+      panel.append(...current.videos.map((id) => videoRow(id, uid, { actions: [optionsButton(id)] })));
     }
     panel.append(el('a', { class: 'panel-link', href: sourceUrl(current), target: '_blank', rel: 'noopener' }, `Open ${TYPE_LABEL[current.type].toLowerCase()} on YouTube`));
   };
@@ -587,7 +700,7 @@ function fillCustom(panel, pl) {
 
   if (!pl.videos.length) {
     panel.append(el('p', { class: 'panel-note' },
-      'This playlist is empty. Use Add videos, or the ', icon('save'), ' button next to any video in your library.'));
+      'This playlist is empty. Use Add videos, or ', icon('more'), ' \u2192 Save to playlist next to any video in your library.'));
     return;
   }
   const last = pl.videos.length - 1;
@@ -598,7 +711,7 @@ function fillCustom(panel, pl) {
         el('button', { type: 'button', class: 'btn btn-icon btn-ghost', title: 'Move down', 'aria-label': 'Move down', 'data-act': 'down', disabled: i === last, onclick: () => movePlaylistVideo(pl.uid, id, 1, 'down') }, icon('down')),
         el('button', { type: 'button', class: 'btn btn-icon btn-ghost', title: 'Remove from playlist', 'aria-label': 'Remove from playlist', onclick: () => removeFromPlaylist(pl.uid, id) }, icon('close')),
       ]
-      : [saveButton(id)],
+      : [optionsButton(id)],
   })));
 }
 
@@ -618,6 +731,53 @@ function removeFromPlaylist(uid, id) {
     timeout: 6000,
   });
 }
+
+// Mark dialog: one video's status and priority, plus a way into the Save dialog.
+const videoDialog = $('video-dialog');
+
+function videoPreview(id) {
+  const meta = store.title(id);
+  return [
+    el('span', { class: 'thumb' }, el('img', { src: thumbUrl(id), alt: '' })),
+    el('span', { class: 'row-text' },
+      el('span', { class: 'row-title' }, meta ? meta.title : 'This video'),
+      el('span', { class: 'row-meta' }, meta ? meta.channel : '')),
+  ];
+}
+
+function openVideo(id) {
+  closeMenu();
+  state.markVideo = id;
+  renderVideoDialog();
+  videoDialog.showModal();
+}
+
+function renderVideoDialog() {
+  const id = state.markVideo;
+  if (!id) return;
+  $('video-preview').replaceChildren(...videoPreview(id));
+  const m = store.mark(id);
+  for (const r of videoDialog.querySelectorAll('input[type=radio]')) {
+    r.checked = r.value === (r.name === 'mark-status' ? m.status : m.priority);
+  }
+}
+
+videoDialog.addEventListener('change', (e) => {
+  const r = e.target;
+  if (!state.markVideo || r.type !== 'radio') return;
+  try {
+    store.setMark(state.markVideo, r.name === 'mark-status' ? { status: r.value } : { priority: r.value });
+    requestPersistentStorage();
+  } catch (err) {
+    toast(err.message, { error: true });
+    renderVideoDialog();
+  }
+});
+$('video-save').addEventListener('click', () => {
+  const id = state.markVideo;
+  videoDialog.close();
+  openSave(id);
+});
 
 // Save dialog: with a video it ticks/unticks playlists; without one it just creates a playlist.
 const saveDialog = $('save-dialog');
@@ -643,13 +803,7 @@ function renderSaveDialog() {
   preview.hidden = !id;
   list.hidden = !id;
   if (!id) return;
-  const meta = store.title(id);
-  preview.replaceChildren(
-    el('span', { class: 'thumb' }, el('img', { src: thumbUrl(id), alt: '' })),
-    el('span', { class: 'row-text' },
-      el('span', { class: 'row-title' }, meta ? meta.title : 'This video'),
-      el('span', { class: 'row-meta' }, meta ? meta.channel : '')),
-  );
+  preview.replaceChildren(...videoPreview(id));
   const playlists = store.playlists();
   list.replaceChildren(...(playlists.length
     ? playlists.map((pl) => {
@@ -758,14 +912,16 @@ $('import-file').addEventListener('change', async (e) => {
 function applyImport(mode) {
   if (!pendingImport) return;
   const before = store.entries.map((e) => ({ ...e }));
-  const { added, skipped } = store.importBackup(pendingImport, mode);
+  const marksBefore = store.marksSnapshot();
+  const { added, skipped, marked } = store.importBackup(pendingImport, mode);
   pendingImport = null;
   $('import-dialog').close();
   state.open.clear();
   requestPersistentStorage();
-  const text = `Imported ${plural(added, 'entry', 'entries')}${skipped ? ` (${skipped} already there)` : ''}`;
+  const text = `Imported ${plural(added, 'entry', 'entries')}${skipped ? ` (${skipped} already there)` : ''}` +
+    (marked ? ` and ${plural(marked, 'marked video')}` : '');
   if (mode === 'replace' && before.length) {
-    toast(text, { action: { label: 'Undo', run: () => store.importBackup({ entries: before }, 'replace') }, timeout: 8000 });
+    toast(text, { action: { label: 'Undo', run: () => store.importBackup({ entries: before, marks: marksBefore }, 'replace') }, timeout: 8000 });
   } else {
     toast(text);
   }
@@ -930,6 +1086,7 @@ menu.addEventListener('keydown', (e) => {
 
 $('add-btn').addEventListener('click', () => openAdd());
 $('save-btn').addEventListener('click', () => openSave(state.currentId));
+$('mark-btn').addEventListener('click', () => openVideo(state.currentId));
 
 // ---------------------------------------------------------------------------
 // Watch page
@@ -938,14 +1095,19 @@ function buildQueue() {
   return store.entries.flatMap((e) => e.videos.map((id) => ({ id, uid: e.uid })));
 }
 
+/** What Up next and Autoplay follow: the filtered list you started from, or the whole library. */
+function currentQueue() {
+  return state.list ? state.listItems : buildQueue();
+}
+
 function queueIndex(queue, id, uid) {
   const exact = queue.findIndex((q) => q.id === id && q.uid === uid);
   return exact >= 0 ? exact : queue.findIndex((q) => q.id === id);
 }
 
 function route() {
-  const m = location.hash.match(/^#\/watch\/([A-Za-z0-9_-]{11})(?:\/([a-z0-9]{4,16}))?/);
-  if (m) showWatch(m[1], m[2] || null);
+  const m = location.hash.match(/^#\/watch\/([A-Za-z0-9_-]{11})(?:\/([a-z0-9]{4,16})(?:\/(pending|completed|priority))?)?/);
+  if (m) showWatch(m[1], m[2] || null, m[3] || null);
   else showLibrary();
 }
 
@@ -960,15 +1122,25 @@ function showLibrary() {
   syncPlayer();
 }
 
-function showWatch(id, uid) {
-  if (!state.watching) {
+function showWatch(id, uid, list = null) {
+  const entering = !state.watching;
+  if (entering) {
     state.libraryScroll = window.scrollY;
     state.fromLibrary = state.loadedLibrary;
   }
   state.watching = true;
   document.body.classList.add('watching');
 
-  const queue = buildQueue();
+  // A filtered list is fixed when you start watching it, so marking the current
+  // video (say, Completed while watching Pending) doesn't reshuffle Up next.
+  if (list && (entering || state.list !== list || !state.listItems.some((q) => q.id === id))) {
+    state.listItems = filterVideos(libraryVideos(), list);
+    if (!state.listItems.some((q) => q.id === id)) state.listItems.unshift({ id, uid });
+  }
+  state.list = list;
+  if (!list) state.listItems = [];
+
+  const queue = currentQueue();
   const idx = queueIndex(queue, id, uid);
   state.currentId = id;
   state.currentUid = idx >= 0 ? queue[idx].uid : uid;
@@ -982,13 +1154,15 @@ function showWatch(id, uid) {
   document.title = meta ? `${meta.title} \u00b7 My Tube` : 'My Tube';
   if (!meta) queueTitle(id);
 
-  const from = entry && (entry.type === 'playlist' || entry.type === 'custom') ? `${TYPE_LABEL[entry.type]}: ${entry.title}` : '';
+  const from = list ? LIST_LABEL[list]
+    : entry && (entry.type === 'playlist' || entry.type === 'custom') ? `${TYPE_LABEL[entry.type]}: ${entry.title}` : '';
   $('watch-meta').replaceChildren(
     ...[meta && meta.channel, from].filter(Boolean).flatMap((t) => [t, ' \u00b7 ']),
     el('a', { href: watchUrl(id), target: '_blank', rel: 'noopener' }, 'Open on YouTube'),
   );
 
   setHandoff($('yt-btn'), handoffUrl(0));
+  renderMarkButton();
 
   window.scrollTo(0, 0);
   renderUpNext(queue, idx);
@@ -996,7 +1170,16 @@ function showWatch(id, uid) {
   syncPlayer();
 }
 
-function renderUpNext(queue = buildQueue(), idx = queueIndex(queue, state.currentId, state.currentUid)) {
+function renderMarkButton() {
+  const m = store.mark(state.currentId);
+  const parts = [STATUS_LABEL[m.status], m.priority && `${PRIORITY_LABEL[m.priority]} priority`].filter(Boolean);
+  const btn = $('mark-btn');
+  btn.replaceChildren(icon(m.status === 'completed' ? 'check' : 'flag'), parts.length ? parts.join(' \u00b7 ') : 'Mark');
+  btn.title = 'Status and priority';
+  btn.classList.toggle('is-marked', parts.length > 0);
+}
+
+function renderUpNext(queue = currentQueue(), idx = queueIndex(queue, state.currentId, state.currentUid)) {
   upNextObserver.disconnect();
   upNextObserver = makeObserver();
   const next = idx >= 0 ? queue.slice(idx + 1, idx + 1 + UP_NEXT_COUNT) : [];
@@ -1004,6 +1187,7 @@ function renderUpNext(queue = buildQueue(), idx = queueIndex(queue, state.curren
     ...(next.length
       ? next.map((q) => el('li', {}, videoRow(q.id, q.uid, {
         cls: 'row mini',
+        list: state.list,
         observer: upNextObserver,
         onclick: (e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
@@ -1011,7 +1195,7 @@ function renderUpNext(queue = buildQueue(), idx = queueIndex(queue, state.curren
           goTo(q.id, q.uid);
         },
       })))
-      : [el('li', { class: 'panel-note' }, 'That\u2019s the end of your library.')]),
+      : [el('li', { class: 'panel-note' }, state.list ? 'That\u2019s the end of this list.' : 'That\u2019s the end of your library.')]),
   );
 }
 
@@ -1037,7 +1221,7 @@ function renderAdTip() {
 
 // Moves between videos without stacking history, so Back returns to the library.
 function goTo(id, uid) {
-  history.replaceState(null, '', `#/watch/${id}${uid ? `/${uid}` : ''}`);
+  history.replaceState(null, '', watchHash(id, uid, state.list));
   route();
 }
 
@@ -1085,7 +1269,7 @@ async function syncPlayer() {
 
 function onStateChange(e) {
   if (e.data !== window.YT.PlayerState.ENDED || !$('autoplay').checked || !state.watching) return;
-  const queue = buildQueue();
+  const queue = currentQueue();
   const next = queue[queueIndex(queue, state.currentId, state.currentUid) + 1];
   if (next) goTo(next.id, next.uid);
 }
@@ -1114,6 +1298,10 @@ function onError(e) {
 function handoffUrl(t) {
   const id = state.currentId;
   const entry = state.currentUid ? store.get(state.currentUid) : null;
+  if (state.list) {
+    const i = state.listItems.findIndex((q) => q.id === id);
+    return youtubeLink({ id, t, ids: i >= 0 ? state.listItems.slice(i, i + 50).map((q) => q.id) : [id] });
+  }
   if (entry && entry.type === 'custom') {
     const i = entry.videos.indexOf(id);
     return youtubeLink({ id, t, ids: i >= 0 ? entry.videos.slice(i, i + 50) : [id] });
@@ -1174,7 +1362,8 @@ window.addEventListener('hashchange', () => {
 
 store.subscribe(() => {
   renderLibrary();
-  if (state.watching) renderUpNext();
+  if (state.watching) { renderUpNext(); renderMarkButton(); }
+  if (videoDialog.open) renderVideoDialog();
 });
 
 if (!/^#\/watch\//.test(location.hash)) state.loadedLibrary = true;

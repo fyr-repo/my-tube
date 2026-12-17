@@ -46,6 +46,7 @@
 
   <main>
     <section id="library-view" aria-label="Library">
+      <div id="filters" class="filters" role="group" aria-label="Show" hidden></div>
       <div id="library"></div>
       <p id="backup-status" class="backup-status"></p>
     </section>
@@ -62,6 +63,7 @@
           <h1 id="watch-title" class="watch-title"></h1>
           <p id="watch-meta" class="watch-meta"></p>
           <div class="watch-actions">
+            <button type="button" class="btn" id="mark-btn"></button>
             <button type="button" class="btn" id="save-btn">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7M18 15v6M15 18h6"/></svg>
               Save to playlist
@@ -139,6 +141,41 @@
     </form>
     <div class="sheet-foot" id="save-foot">
       <button type="button" class="btn" data-close>Done</button>
+    </div>
+  </dialog>
+
+  <!-- One video: status, priority, save to playlist -->
+  <dialog id="video-dialog" class="sheet" aria-labelledby="video-dialog-title">
+    <div class="sheet-head">
+      <h2 id="video-dialog-title">Mark video</h2>
+      <button type="button" class="btn btn-icon" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="video-preview" class="save-video"></div>
+    <fieldset class="seg-field">
+      <legend class="field-label">Status</legend>
+      <div class="seg">
+        <label><input type="radio" name="mark-status" value=""><span>None</span></label>
+        <label><input type="radio" name="mark-status" value="pending"><span>Pending</span></label>
+        <label><input type="radio" name="mark-status" value="completed"><span>Completed</span></label>
+      </div>
+    </fieldset>
+    <fieldset class="seg-field">
+      <legend class="field-label">Priority</legend>
+      <div class="seg">
+        <label><input type="radio" name="mark-priority" value=""><span>None</span></label>
+        <label><input type="radio" name="mark-priority" value="high"><span>High</span></label>
+        <label><input type="radio" name="mark-priority" value="medium"><span>Medium</span></label>
+        <label><input type="radio" name="mark-priority" value="low"><span>Low</span></label>
+      </div>
+    </fieldset>
+    <div class="sheet-foot">
+      <button type="button" class="btn" id="video-save">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7M18 15v6M15 18h6"/></svg>
+        Save to playlist
+      </button>
+      <button type="button" class="btn btn-primary" data-close>Done</button>
     </div>
   </dialog>
 
