@@ -19,12 +19,21 @@ On iPhone and iPad, the home-screen app has **its own storage, separate from Saf
 - **+ Add** opens a popup. Paste one item per line:
   - a **video** link (`watch?v=`, `youtu.be/`, `/shorts/`, `/live/`)
   - a **playlist** link (`youtube.com/playlist?list=…`)
-  - a **channel ID** (`UC…`) or a `youtube.com/channel/UC…` link. To find a channel's ID on YouTube: channel page → *…more* → *Share channel* → *Copy channel ID*.
+  - a **channel ID** (`UC…`) or a `youtube.com/channel/UC…` link. To find a channel's ID on YouTube: channel page → *…more* → *Share channel* → *Copy channel ID*. A bare ID works on its own line, in backticks, or inside other text such as `Channel ID: UC…`.
+  - Some channels and playlists, often music labels like VEVO and kids' channels, can't be added: YouTube won't play their videos on other sites, and the popup says so.
   - `## Heading` lines set the category for the lines after them. The optional *Category* field does the same for the whole batch.
 - **The accordion:** tap an entry to open it, then tap a video to watch. Playlists show all their videos (up to 200). Channels show their latest 200 long-form uploads; Shorts aren't included.
 - **↻** re-reads a YouTube playlist or channel. Lists also refresh by themselves when you open them, if they're more than 6 hours old.
 - **🗑** removes an entry, with **Undo** in the message that pops up.
 - **Watch page:** Up next plays the rest of the entry, then the following entries. Turn *Autoplay* off to stop after each video.
+
+### Background play
+
+A web app can't keep playing once it's closed, and YouTube's embedded player stops when the page is hidden. Premium's background play only works in the YouTube app. So the watch page has an **Open in YouTube** button. It pauses here and continues in the YouTube app at the same moment:
+
+- a video from a YouTube playlist or channel opens together with that list;
+- a video from one of your own playlists opens with the next videos (up to 50) as a temporary YouTube list, starting from the beginning of the video;
+- on iPhone and iPad it uses the YouTube app's own link (`youtube://`); on Android it opens the app, or the website if the app isn't installed; on a computer it opens youtube.com in a new tab.
 
 ### Your own playlists
 
@@ -53,6 +62,8 @@ A browser can't turn an `@handle` into a channel ID without help. Either paste t
 - The bottom of the library shows when you last backed up.
 
 Your library lives only in that browser or app on that device. Clearing site data, uninstalling the app, or (in Safari) not visiting for about 7 days can erase it. Export a backup now and then.
+
+**Persistent storage** isn't a setting you switch on. The app asks the browser for it automatically when you add, import or export, and the browser decides by itself (Firefox may ask you; Chrome and Safari decide silently, usually saying yes once the app is installed or used regularly). **⋯ → Settings** shows whether it's on, with a button to ask again. On iPhone and iPad, the home-screen app keeps its own storage and isn't cleared after 7 days like Safari.
 
 ## Ad-free playback
 

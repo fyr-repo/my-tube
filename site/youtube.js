@@ -47,15 +47,31 @@ export function parseInput(text, defaultCategory = '') {
       continue;
     }
 
+    // IDs may contain "_" and "-", so try the text as typed before any markdown clean-up.
     const token = stripFormatting(content);
-    if (CHANNEL_ID.test(token)) items.push({ ...base, kind: 'channel', id: token });
-    else if (PLAYLIST_ID.test(token)) items.push({ ...base, kind: 'playlist', id: token });
-    else if (VIDEO_ID.test(token) && !/^[a-z]+$/i.test(token)) items.push({ ...base, kind: 'video', id: token });
+    const bare = [content, unwrap(content), token].map(idOf).find(Boolean);
+    if (bare) { items.push({ ...base, ...bare }); continue; }
+
+    const embedded = content.match(/(?<![\w-])UC[\w-]{22}(?![\w-])/);
+    if (embedded) items.push({ ...base, kind: 'channel', id: embedded[0] });
     else if (/^@[A-Za-z0-9._-]{3,30}$/.test(token)) items.push({ ...base, kind: 'channel', handle: token.slice(1) });
     else if (/https?:\/\//i.test(token)) items.push({ ...base, kind: 'invalid', reason: 'Not a YouTube link' });
     else if (token) items.push({ ...base, kind: 'channel', name: token });
   }
   return items;
+}
+
+function idOf(s) {
+  if (CHANNEL_ID.test(s)) return { kind: 'channel', id: s };
+  if (PLAYLIST_ID.test(s)) return { kind: 'playlist', id: s };
+  if (VIDEO_ID.test(s) && !/^[a-z]+$/i.test(s)) return { kind: 'video', id: s };
+  return null;
+}
+
+// Removes one pair of wrapping markdown marks: `x`, **x**, *x*, __x__, ~~x~~.
+function unwrap(s) {
+  const m = s.match(/^(`+|\*\*|\*|__|~~)(.+)\1$/);
+  return m ? m[2].trim() : s;
 }
 
 function stripFormatting(s) {
@@ -166,6 +182,7 @@ async function probeList(listId) {
   try {
     return await new Promise((resolve, reject) => {
       let settled = false;
+      let errorCode = null;
       const read = () => {
         const ids = player && player.getPlaylist ? player.getPlaylist() : null;
         return ids && ids.length ? ids.filter((id) => VIDEO_ID.test(id)) : null;
@@ -175,8 +192,12 @@ async function probeList(listId) {
         settled = true;
         clearInterval(poll);
         clearTimeout(timer);
-        if (ids && ids.length) resolve(ids);
-        else reject(new LookupError('Not found, private or empty'));
+        if (ids && ids.length) { resolve(ids); return; }
+        // 101 and 150: YouTube won't play these videos outside youtube.com.
+        const blocked = errorCode === 101 || errorCode === 150;
+        reject(Object.assign(new LookupError(blocked ? 'Blocked on other sites' : 'Not found, private or empty'), {
+          code: blocked ? 'blocked' : 'empty',
+        }));
       };
       const poll = setInterval(() => { const ids = read(); if (ids) finish(ids); }, 250);
       const timer = setTimeout(() => finish(read()), 15000);
@@ -185,7 +206,7 @@ async function probeList(listId) {
         height: 1,
         playerVars: { listType: 'playlist', list: listId, autoplay: 0, mute: 1, playsinline: 1, controls: 0 },
         // An error can be about the first video only; give the list a moment, then decide.
-        events: { onError: () => setTimeout(() => finish(read()), 1500) },
+        events: { onError: (e) => { errorCode = e.data; setTimeout(() => finish(read()), 1500); } },
       });
     });
   } finally {
@@ -254,7 +275,7 @@ export async function resolveItem(item, { apiKey = '' } = {}) {
     const [info, videos] = await Promise.all([
       oembed(`https://www.youtube.com/playlist?list=${item.id}`).catch(() => ({})),
       listVideoIds(item.id).catch((e) => {
-        throw new LookupError(e.message === 'Not found, private or empty' ? 'Playlist not found, private or empty' : e.message);
+        throw new LookupError(listFailure(e, 'playlist', 'Playlist not found, private or empty'));
       }),
     ]);
     return { type: 'playlist', ref: item.id, title: info.title || 'Playlist', channel: info.author_name || '', videos, titles: {} };
@@ -263,9 +284,7 @@ export async function resolveItem(item, { apiKey = '' } = {}) {
   // Channel: its long-form uploads playlist is "UULF" + the channel ID without "UC".
   const id = await channelIdFor(item, apiKey);
   const videos = await listVideoIds(`UULF${id.slice(2)}`).catch((e) => {
-    throw new LookupError(
-      e.message === 'Not found, private or empty' ? 'No long-form videos found for that channel ID' : e.message,
-    );
+    throw new LookupError(listFailure(e, 'channel', 'No long-form videos found for that channel ID'));
   });
   const first = await videoMeta(videos[0]).catch(() => ({ title: '', channel: '' }));
   return {
@@ -278,11 +297,39 @@ export async function resolveItem(item, { apiKey = '' } = {}) {
   };
 }
 
+function listFailure(error, kind, emptyText) {
+  if (error.code === 'blocked') {
+    return `YouTube doesn\u2019t let this ${kind}\u2019s videos play on other sites (common for music labels like VEVO and for kids\u2019 channels)`;
+  }
+  return error.code === 'empty' ? emptyText : error.message;
+}
+
 /** Re-reads a playlist's or channel's video list. */
 export function refreshVideos(entry) {
   if (entry.type === 'video') return Promise.resolve([entry.ref]);
-  const listId = entry.type === 'channel' ? `UULF${entry.ref.slice(2)}` : entry.ref;
-  return listVideoIds(listId);
+  const listId = uploadsList(entry);
+  return listVideoIds(listId).catch((e) => {
+    throw new LookupError(listFailure(e, entry.type,
+      entry.type === 'channel' ? 'No long-form videos found for this channel' : 'Playlist not found, private or empty'));
+  });
+}
+
+/** The YouTube list behind a playlist or channel entry ('' for others). */
+export const uploadsList = (entry) =>
+  entry.type === 'channel' ? `UULF${entry.ref.slice(2)}` : entry.type === 'playlist' ? entry.ref : '';
+
+/**
+ * A youtube.com link to hand playback over to YouTube: one video (optionally
+ * inside a list, from a time in seconds), or several videos as a temporary list.
+ */
+export function youtubeLink({ id, list = '', ids = null, t = 0 }) {
+  if (ids && ids.length > 1) {
+    return `https://www.youtube.com/watch_videos?video_ids=${ids.slice(0, 50).join(',')}`;
+  }
+  const params = new URLSearchParams({ v: id });
+  if (list) params.set('list', list);
+  if (t >= 1) params.set('t', `${Math.floor(t)}s`);
+  return `https://www.youtube.com/watch?${params}`;
 }
 
 export const thumbUrl = (id) => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;

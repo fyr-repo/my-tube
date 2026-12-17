@@ -248,7 +248,12 @@ textarea:focus, input:focus { outline: none; border-color: var(--accent); }
 .save-video[hidden] + .save-list[hidden] + .new-playlist .field-label:first-child { margin-top: 0; }
 .inline-field { display: flex; gap: 8px; }
 .inline-field input { flex: 1; min-width: 0; }
-.watch-actions { display: flex; gap: 8px; margin-top: 12px; }
+.watch-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.watch-actions a.btn { text-decoration: none; }
+.storage-box { margin-top: 18px; padding-top: 6px; border-top: 1px solid var(--border); }
+.storage-box .field-label { margin-bottom: 0; }
+.storage-box .btn { margin-top: 10px; }
+.storage-on { color: #7ddc9a; }
 
 /* ---------- Toast ---------- */
 .toast {

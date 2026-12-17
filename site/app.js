@@ -1,5 +1,6 @@
 import {
   parseInput, resolveItem, refreshVideos, videoMeta, loadYT, thumbUrl, watchUrl, sourceUrl,
+  youtubeLink, uploadsList,
 } from './youtube.js';
 import { store, requestPersistentStorage } from './store.js';
 
@@ -778,18 +779,39 @@ $('import-replace').addEventListener('click', () => applyImport('replace'));
 async function openSettings() {
   closeMenu();
   $('api-key').value = store.apiKey;
-  const info = $('storage-info');
-  info.textContent = `${plural(store.entries.length, 'entry', 'entries')} stored in this browser.`;
   $('settings-dialog').showModal();
-  try {
-    if (navigator.storage && navigator.storage.persisted) {
-      const persisted = await navigator.storage.persisted();
-      info.textContent += persisted
-        ? ' The browser has agreed to keep this data.'
-        : ' The browser may clear this data if space runs low, so export a backup now and then.';
-    }
-  } catch {}
+  await renderStorageStatus();
 }
+
+// Persistent storage is the browser's call: we ask after adds, imports and exports,
+// and here on request. Firefox may show a prompt; Chrome and Safari decide silently.
+async function renderStorageStatus(asked = false) {
+  let persisted = null;
+  try {
+    if (navigator.storage && navigator.storage.persisted) persisted = await navigator.storage.persisted();
+  } catch {}
+  const status = $('storage-status');
+  status.textContent = persisted === null ? 'unknown in this browser' : persisted ? 'On \u2713' : 'Not yet';
+  status.classList.toggle('storage-on', persisted === true);
+  $('storage-ask').hidden = persisted !== false;
+
+  const notes = [`${plural(store.entries.length, 'entry', 'entries')} stored in this ${isStandalone() ? 'app' : 'browser'}.`];
+  if (persisted === true) notes.push('The browser has agreed not to clear it, even if space runs low.');
+  else if (asked) notes.push('The browser declined for now. It decides by itself, often saying yes once the app is installed or used regularly.');
+  else if (persisted === false) notes.push('The browser may clear it if space runs low. The app asks automatically when you add or back up; you can ask again here.');
+  if (isIOS) {
+    notes.push(isStandalone()
+      ? 'This home-screen app keeps its own storage and isn\u2019t cleared after 7 days like Safari.'
+      : 'Safari can clear a site\u2019s data after 7 days without a visit; the home-screen app keeps its own storage and isn\u2019t affected.');
+  }
+  notes.push('Still, export a backup now and then.');
+  $('storage-info').textContent = notes.join(' ');
+}
+
+$('storage-ask').addEventListener('click', async () => {
+  await requestPersistentStorage();
+  await renderStorageStatus(true);
+});
 
 $('settings-form').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -966,6 +988,8 @@ function showWatch(id, uid) {
     el('a', { href: watchUrl(id), target: '_blank', rel: 'noopener' }, 'Open on YouTube'),
   );
 
+  setHandoff($('yt-btn'), handoffUrl(0));
+
   window.scrollTo(0, 0);
   renderUpNext(queue, idx);
   renderAdTip();
@@ -1078,9 +1102,48 @@ function onError(e) {
   const box = $('player-error');
   box.replaceChildren(
     `${reasons[e.data] || `The player reported error ${e.data}.`} `,
-    el('a', { href: watchUrl(state.currentId), target: '_blank', rel: 'noopener' }, 'Watch it on YouTube instead'),
+    handoffLink(el('a', { rel: 'noopener' }, 'Watch it on YouTube instead')),
   );
   box.hidden = false;
+}
+
+// ---------------------------------------------------------------------------
+// Hand-off to YouTube: Premium's background play only works in the YouTube app
+
+/** The youtube.com link for what is playing now, from `t` seconds. */
+function handoffUrl(t) {
+  const id = state.currentId;
+  const entry = state.currentUid ? store.get(state.currentUid) : null;
+  if (entry && entry.type === 'custom') {
+    const i = entry.videos.indexOf(id);
+    return youtubeLink({ id, t, ids: i >= 0 ? entry.videos.slice(i, i + 50) : [id] });
+  }
+  return youtubeLink({ id, t, list: entry ? uploadsList(entry) : '' });
+}
+
+/** Points a link at the YouTube app where we can: youtube:// on iOS, an intent on Android. */
+function setHandoff(a, url) {
+  const path = url.replace(/^https:\/\//, '');
+  if (isIOS) a.href = `youtube://${path}`;
+  else if (isAndroid) {
+    a.href = `intent://${path}#Intent;scheme=https;package=com.google.android.youtube;S.browser_fallback_url=${encodeURIComponent(url)};end`;
+  } else a.href = url;
+  if (isIOS || isAndroid) a.removeAttribute('target'); else a.target = '_blank';
+}
+
+/** On tap: pause here, then follow a link that resumes at the same moment in YouTube. */
+function handoffLink(a) {
+  a.addEventListener('click', () => {
+    let t = 0;
+    const p = state.player;
+    try {
+      if (p && p.getCurrentTime && state.playerVideo === state.currentId) t = p.getCurrentTime() || 0;
+      if (p && p.pauseVideo) p.pauseVideo();
+    } catch {}
+    setHandoff(a, handoffUrl(t));
+  });
+  if (state.currentId) setHandoff(a, handoffUrl(0));
+  return a;
 }
 
 // ---------------------------------------------------------------------------
@@ -1091,6 +1154,7 @@ autoplay.checked = store.setting('autoplay') !== false;
 autoplay.addEventListener('change', () => store.setSetting('autoplay', autoplay.checked));
 
 $('back').addEventListener('click', backToLibrary);
+handoffLink($('yt-btn'));
 $('brand').addEventListener('click', (e) => {
   e.preventDefault();
   if (state.watching) backToLibrary();

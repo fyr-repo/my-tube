@@ -66,6 +66,10 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h11M4 12h11M4 18h7M18 15v6M15 18h6"/></svg>
               Save to playlist
             </button>
+            <a class="btn" id="yt-btn" href="https://www.youtube.com/" rel="noopener" title="Continue in the YouTube app, where Premium keeps playing in the background">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+              Open in YouTube
+            </a>
           </div>
           <div id="ad-tip"></div>
         </div>
@@ -170,7 +174,11 @@
       <label class="field-label" for="api-key">YouTube API key <span class="muted">(optional)</span></label>
       <input id="api-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza…">
       <p class="hint">Only needed to add channels by <code>@handle</code> or name. The key stays on this device and is not included in backups. How to get one: Google Cloud Console → enable <em>YouTube Data API v3</em> → Credentials → Create API key.</p>
-      <p id="storage-info" class="hint"></p>
+      <div class="storage-box">
+        <p class="field-label">Keep data on this device: <strong id="storage-status">checking…</strong></p>
+        <p id="storage-info" class="hint"></p>
+        <button type="button" class="btn btn-sm" id="storage-ask" hidden>Ask browser to keep it</button>
+      </div>
       <div class="sheet-foot">
         <button type="button" class="btn" id="api-key-clear">Clear key</button>
         <button type="submit" class="btn btn-primary">Save</button>
