@@ -2,7 +2,9 @@ import {
   parseInput, resolveItem, refreshVideos, videoMeta, loadYT, thumbUrl, watchUrl, sourceUrl,
   youtubeLink, uploadsList,
 } from './youtube.js';
-import { store, requestPersistentStorage, PRIORITIES } from './store.js';
+import { store, requestPersistentStorage, forgetFirebaseSession, PRIORITIES, BUILD, BUILD_KEY, SYNC_KEY } from './store.js';
+// sync.js is not imported here: it loads after the first render, once this device has
+// signed in to sync, so a problem in it can never stop the app from opening.
 
 const $ = (id) => document.getElementById(id);
 const STALE_MS = 6 * 60 * 60 * 1000; // re-read playlist/channel lists older than this when opened
@@ -112,7 +114,7 @@ function toast(message, { action, timeout = 3500, error = false } = {}) {
   const t = $('toast');
   clearTimeout(toastTimer);
   t.replaceChildren(el('span', { class: 'toast-text' }, message));
-  if (action) t.append(el('button', { type: 'button', class: 'toast-action', onclick: () => { action.run(); hideToast(); } }, action.label));
+  if (action) t.append(el('button', { type: 'button', class: 'toast-action', onclick: () => { hideToast(); action.run(); } }, action.label));
   t.classList.toggle('error', error);
   t.hidden = false;
   requestAnimationFrame(() => t.classList.add('show'));
@@ -252,7 +254,9 @@ function renderLibrary() {
       el('div', { class: 'empty' },
         el('img', { src: 'icons/icon.svg', alt: '', width: 72, height: 72 }),
         el('h2', {}, 'Your library is empty'),
-        el('p', {}, 'Add YouTube videos, playlists and channels. They are saved in this browser only, so export a backup to keep them safe or move them to another device.'),
+        el('p', {}, store.syncLinked()
+          ? 'Add YouTube videos, playlists and channels. They sync to your other signed-in devices.'
+          : 'Add YouTube videos, playlists and channels. They are saved on this device: export a backup to keep them safe, or sign in to sync under \u22ef \u2192 Settings.'),
         el('div', { class: 'empty-actions' },
           el('button', { type: 'button', class: 'btn btn-primary', onclick: () => openAdd() }, '+ Add videos'),
           el('button', { type: 'button', class: 'btn', onclick: () => openSave(null) }, 'New playlist'),
@@ -460,8 +464,17 @@ function removeEntry(uid) {
 function renderBackupStatus() {
   const p = $('backup-status');
   const n = store.entries.length;
-  p.hidden = !n;
-  if (!n) return;
+  const linked = store.syncLinked();
+  p.hidden = !n && !linked;
+  if (p.hidden) return;
+  if (linked) {
+    p.classList.toggle('warn', ['error', 'blocked', 'reauth', 'paused', 'update'].includes(syncStatus && syncStatus.state));
+    p.replaceChildren(
+      `${plural(n, 'entry', 'entries')} \u00b7 ${syncLine()} \u00b7 `,
+      el('button', { type: 'button', class: 'linklike', onclick: () => openSettings() }, 'Sync settings'),
+    );
+    return;
+  }
   const last = store.lastBackupAt;
   p.classList.toggle('warn', !last);
   p.replaceChildren(
@@ -727,7 +740,12 @@ function removeFromPlaylist(uid, id) {
   if (index < 0) return;
   const pl = store.get(uid);
   toast(`Removed from \u201c${pl.title}\u201d`, {
-    action: { label: 'Undo', run: () => store.insertIntoPlaylist(uid, id, index) },
+    action: {
+      label: 'Undo',
+      run: () => {
+        if (!store.insertIntoPlaylist(uid, id, index)) toast(`\u201c${pl.title}\u201d is full now (1,000 videos), so the video couldn\u2019t go back.`, { error: true, timeout: 6000 });
+      },
+    },
     timeout: 6000,
   });
 }
@@ -906,28 +924,47 @@ $('import-file').addEventListener('change', async (e) => {
   $('import-summary').textContent =
     `This backup${when} has ${plural(pendingImport.entries.length, 'entry', 'entries')}. ` +
     `Your library has ${plural(store.entries.length, 'entry', 'entries')} now.`;
+  const sync = store.syncState(); // signed out but "kept": the change still reaches every device later
+  $('import-replace-note').textContent = !sync
+    ? 'deletes your current library and uses the backup instead.'
+    : sync.linked
+      ? 'deletes your current library on all your signed-in devices and uses the backup instead.'
+      : 'deletes your current library and uses the backup instead, here now and on your other devices when you sign in to sync again.';
+  $('import-sync-note-text').textContent = sync && sync.linked
+    ? 'You\u2019re signed in to sync, so the import reaches all your signed-in devices.'
+    : 'This device was signed in to sync, so the import reaches your other devices when you sign in again.';
+  $('import-sync-note').hidden = !sync;
   $('import-dialog').showModal();
 });
 
 function applyImport(mode) {
   if (!pendingImport) return;
-  const before = store.entries.map((e) => ({ ...e }));
-  const marksBefore = store.marksSnapshot();
-  const { added, skipped, marked } = store.importBackup(pendingImport, mode);
+  const hadEntries = store.entries.length > 0;
+  let result;
+  try {
+    result = store.importBackup(pendingImport, mode);
+  } catch (err) {
+    pendingImport = null;
+    $('import-dialog').close();
+    toast(`Nothing was imported. ${err.message}`, { error: true, timeout: 7000 });
+    return;
+  }
+  const { added, skipped, marked, undo } = result;
   pendingImport = null;
   $('import-dialog').close();
   state.open.clear();
   requestPersistentStorage();
   const text = `Imported ${plural(added, 'entry', 'entries')}${skipped ? ` (${skipped} already there)` : ''}` +
     (marked ? ` and ${plural(marked, 'marked video')}` : '');
-  if (mode === 'replace' && before.length) {
-    toast(text, { action: { label: 'Undo', run: () => store.importBackup({ entries: before, marks: marksBefore }, 'replace') }, timeout: 8000 });
+  if (mode === 'replace' && hadEntries) {
+    toast(text, { action: { label: 'Undo', run: () => store.undoImport(undo) }, timeout: 8000 });
   } else {
     toast(text);
   }
 }
 $('import-merge').addEventListener('click', () => applyImport('merge'));
 $('import-replace').addEventListener('click', () => applyImport('replace'));
+$('import-export-first').addEventListener('click', () => exportBackup());
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -935,7 +972,8 @@ $('import-replace').addEventListener('click', () => applyImport('replace'));
 async function openSettings() {
   closeMenu();
   $('api-key').value = store.apiKey;
-  $('settings-dialog').showModal();
+  if (!$('settings-dialog').open) $('settings-dialog').showModal();
+  renderSyncBox();
   await renderStorageStatus();
 }
 
@@ -982,6 +1020,294 @@ $('api-key-clear').addEventListener('click', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Sync across devices (sync.js loads only after the first render, and only when needed)
+
+let syncApi = null;
+let syncLoading = null;
+let syncStarted = false;
+let syncStatus = null; // the latest status from sync.js
+
+function loadSync() {
+  if (!syncLoading) {
+    syncLoading = import('./sync.js').then((mod) => {
+      syncApi = mod.sync;
+      syncApi.subscribe((st) => { syncStatus = st; onSyncStatus(); });
+      return syncApi;
+    }).catch((err) => {
+      syncLoading = null;
+      syncStatus = { state: 'paused', message: 'The sync code couldn\u2019t be loaded. Reload the app to try again.', waiting: 0, rejected: [] };
+      onSyncStatus();
+      throw err;
+    });
+  }
+  return syncLoading;
+}
+
+async function startSync() {
+  syncStarted = true;
+  try { await (await loadSync()).start({ askLink }); } catch { syncStarted = false; }
+}
+
+// Signed in from another tab: this tab starts syncing too (sync.js takes it from there),
+// even if it loaded sync.js already (say, when its Sign in dialog was opened).
+window.addEventListener('storage', (e) => {
+  if ((e.key === SYNC_KEY || e.key === null) && !syncStarted && store.syncLinked()) startSync();
+});
+
+/** Changes not uploaded yet, from the journal itself (this tab may not be the one syncing). */
+function waitingChanges() {
+  const s = store.syncState();
+  if (!s) return 0;
+  let n = 0;
+  for (const kind of ['e', 'm']) {
+    for (const [key, r] of Object.entries(s.dirty[kind])) {
+      const refused = s.rejected[`${kind}:${key}`];
+      if (!(refused && refused.t >= r.t)) n++;
+    }
+  }
+  return n;
+}
+
+function onSyncStatus() {
+  renderBackupStatus();
+  if ($('settings-dialog').open) renderSyncBox();
+}
+
+const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+function syncLine(st = syncStatus) {
+  if (!st) return 'syncing\u2026';
+  const waiting = st.waiting ? plural(st.waiting, 'change') : '';
+  switch (st.state) {
+    case 'ok': return waiting ? `${waiting} waiting to sync` : st.lastSyncAt ? `synced ${timeAgo(st.lastSyncAt)}` : 'synced';
+    case 'connecting': case 'idle': return 'syncing\u2026';
+    case 'offline': return waiting ? `offline, ${waiting} waiting` : 'offline';
+    case 'other-tab': return waiting ? `${waiting} waiting to sync` : st.lastSyncAt ? `synced ${timeAgo(st.lastSyncAt)}` : 'syncing in another open My Tube tab';
+    case 'reauth': return 'sign in again to keep syncing';
+    case 'blocked': return 'sync is blocked by the database rules';
+    case 'paused': return 'sync is paused';
+    case 'error': return waiting ? `sync problem, ${waiting} waiting; retrying` : 'sync problem; retrying';
+    case 'update': return 'reload the app to keep syncing';
+    case 'signed-out': return 'signed out of sync';
+    default: return 'sync is off';
+  }
+}
+
+async function renderSyncBox() {
+  let config = null;
+  try { config = await import('./firebase-config.js'); } catch {}
+  const s = store.syncState();
+  const linked = Boolean(s && s.linked);
+  const st = syncStatus;
+  const info = [];
+  let canSignIn = false;
+  if (!config) info.push('The sync code couldn\u2019t be loaded. Reload the app to try again.');
+  else if (!config.SYNC_ENABLED) info.push('Sync is turned off in this version of the app.');
+  else if (!config.syncConfigured()) info.push('Sync isn\u2019t set up yet: add your Firebase project\u2019s details to firebase-config.js (see the README).');
+  else if (linked) {
+    info.push(`Signed in as ${s.email || 'your sync account'}. ${capitalize(syncLine(st))}.`);
+    if (st && st.message) info.push(st.message);
+    canSignIn = Boolean(st && st.state === 'reauth');
+  } else {
+    info.push('Keep your library, playlists and marks the same on all your devices by signing in with your My Tube sync account.');
+    if (s && s.email) info.push(`Last signed in as ${s.email}. Changes made since then upload when you sign in again.`);
+    canSignIn = true;
+  }
+  $('sync-info').textContent = info.join(' ');
+  $('sync-signin').hidden = !canSignIn;
+  $('sync-signin').textContent = linked ? 'Sign in again' : 'Sign in';
+  $('sync-now').hidden = !linked || !config || !config.syncConfigured() || Boolean(st && st.state === 'update');
+  $('sync-signout').hidden = !linked;
+  const rejected = linked && st ? st.rejected : [];
+  $('sync-rejected').hidden = !rejected.length;
+  $('sync-rejected').replaceChildren(...rejected.map((r) => el('li', {}, el('span', {}, r.message))));
+}
+
+// Sign in
+const signinDialog = $('signin-dialog');
+let signingIn = false;
+
+function openSignIn() {
+  const s = store.syncState();
+  if (s && s.email && !$('signin-email').value) $('signin-email').value = s.email;
+  $('signin-password').value = '';
+  $('signin-password').type = 'password';
+  $('signin-show').textContent = 'Show';
+  $('signin-show').setAttribute('aria-pressed', 'false');
+  $('signin-status').replaceChildren();
+  signinDialog.showModal();
+  ($('signin-email').value ? $('signin-password') : $('signin-email')).focus();
+  loadSync().catch(() => {}); // start fetching it while you type
+}
+
+function signinMessage(text, ok = false) {
+  $('signin-status').replaceChildren(el('p', { class: ok ? 'status-ok' : 'status-error' }, text));
+}
+
+function setSigningIn(on) {
+  signingIn = on;
+  $('signin-submit').disabled = on;
+  $('signin-submit').textContent = on ? 'Signing in\u2026' : 'Sign in';
+}
+
+$('sync-signin').addEventListener('click', openSignIn);
+signinDialog.addEventListener('cancel', (e) => { if (signingIn) e.preventDefault(); });
+$('signin-show').addEventListener('click', () => {
+  const input = $('signin-password');
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  $('signin-show').textContent = show ? 'Hide' : 'Show';
+  $('signin-show').setAttribute('aria-pressed', String(show));
+});
+
+$('signin-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (signingIn) return;
+  const email = $('signin-email').value.trim();
+  const password = $('signin-password').value;
+  if (!email || !password) { signinMessage('Enter your email and password.'); return; }
+  setSigningIn(true);
+  $('signin-status').replaceChildren(el('p', { class: 'status-progress' }, el('span', { class: 'spinner', 'aria-hidden': 'true' }), 'Signing in\u2026'));
+  try {
+    const api = await loadSync();
+    await api.start({ askLink });
+    const result = await api.signIn(email, password);
+    if (signinDialog.open) signinDialog.close();
+    $('signin-password').value = '';
+    if (result.cancelled) toast('Not signed in. Nothing changed on this device.');
+    else toast(result.relinked ? 'Signed in again. Syncing\u2026' : 'Signed in. This device now stays in sync.');
+    requestPersistentStorage();
+  } catch (err) {
+    if (!signinDialog.open) signinDialog.showModal();
+    signinMessage(err.message || 'Sign-in didn\u2019t work.');
+  } finally {
+    setSigningIn(false);
+    if ($('settings-dialog').open) renderSyncBox();
+    renderLibrary();
+  }
+});
+
+$('signin-forgot').addEventListener('click', async () => {
+  const email = $('signin-email').value.trim();
+  if (!email) { signinMessage('Enter your email first, then tap Forgot password.'); $('signin-email').focus(); return; }
+  try {
+    const api = await loadSync();
+    await api.start({ askLink });
+    await api.resetPassword(email);
+    signinMessage(`If ${email} is your sync account, a reset link is on its way. It opens in your browser; come back here afterwards to sign in.`, true);
+  } catch (err) {
+    signinMessage(err.message || 'The reset email couldn\u2019t be sent.');
+  }
+});
+
+/** First sign-in on a device that has its own library: how to combine it with the synced one. */
+function askLink(plan) {
+  return new Promise((resolve) => {
+    const d = $('link-dialog');
+    if (signinDialog.open) signinDialog.close();
+    const entries = (n) => plural(n, 'entry', 'entries');
+    $('link-summary').textContent =
+      `This device has ${entries(plan.local.entries)} and ${plural(plan.local.marks, 'marked video')}. ` +
+      `Your synced library has ${entries(plan.cloud.entries)} and ${plural(plan.cloud.marks, 'marked video')}.`;
+    const preferred = plan.preferCloud ? 'cloud' : 'merge';
+    d.querySelectorAll('input[name=link-mode]').forEach((r) => { r.checked = r.value === preferred; });
+    $('link-list').replaceChildren(...(plan.localOnly.length
+      ? plan.localOnly.map((x) => el('label', { class: 'save-option' },
+        el('input', { type: 'checkbox', checked: true, 'data-doc': x.docId }),
+        el('span', { class: `badge badge-${x.type}` }, TYPE_LABEL[x.type]),
+        el('span', { class: 'save-name' }, x.title || TYPE_LABEL[x.type])))
+      : [el('p', { class: 'panel-note' }, 'No new entries: the synced library already has everything on this device.')]));
+    $('link-extra').textContent = plan.videosAdded ? `It also adds ${plural(plan.videosAdded, 'video')} to playlists you have on both.` : '';
+    $('link-marks-row').hidden = !plan.marksToAdd;
+    $('link-marks').checked = true;
+    $('link-marks-label').textContent = `Also add this device\u2019s marks (${plan.marksToAdd})`;
+    $('link-removed').textContent = plan.removedByCloud.length
+      ? `${plural(plan.removedByCloud.length, 'entry', 'entries')} you deleted on another device will be removed here.`
+      : '';
+    const showMerge = () => {
+      $('link-merge').hidden = d.querySelector('input[name=link-mode]:checked').value !== 'merge';
+      // Unticked items can't stay here unsynced (the daily check would upload them), so say so.
+      const dropped = $('link-list').querySelectorAll('input[type=checkbox]:not(:checked)').length;
+      $('link-untick-note').textContent = dropped
+        ? `${plural(dropped, 'unticked entry is', 'unticked entries are')} removed from this device.`
+        : '';
+      $('link-untick-note').hidden = !dropped;
+      $('link-marks-note').hidden = !plan.marksToAdd || $('link-marks').checked;
+    };
+    showMerge();
+    let done = false;
+    const finish = (choice) => {
+      if (done) return;
+      done = true;
+      d.removeEventListener('change', showMerge);
+      d.removeEventListener('close', onClose);
+      $('link-continue').onclick = null;
+      $('link-cancel').onclick = null;
+      if (d.open) d.close();
+      resolve(choice);
+    };
+    const onClose = () => finish({ mode: 'cancel' });
+    d.addEventListener('change', showMerge);
+    d.addEventListener('close', onClose);
+    $('link-cancel').onclick = () => finish({ mode: 'cancel' });
+    $('link-continue').onclick = () => {
+      if (d.querySelector('input[name=link-mode]:checked').value === 'cloud') { finish({ mode: 'cloud' }); return; }
+      const keep = new Set([...$('link-list').querySelectorAll('input[type=checkbox]:checked')].map((b) => b.dataset.doc));
+      finish({ mode: 'merge', keep, marks: $('link-marks').checked });
+    };
+    d.showModal();
+  });
+}
+$('link-export').addEventListener('click', () => exportBackup());
+
+$('sync-now').addEventListener('click', async () => {
+  const btn = $('sync-now');
+  btn.disabled = true;
+  btn.textContent = 'Syncing\u2026';
+  try {
+    const api = await loadSync();
+    await api.start({ askLink });
+    await api.syncNow();
+  } catch {}
+  btn.disabled = false;
+  btn.textContent = 'Sync now';
+  renderSyncBox();
+});
+
+$('sync-signout').addEventListener('click', () => {
+  const n = waitingChanges();
+  $('signout-waiting').hidden = !n;
+  $('signout-waiting').textContent = n
+    ? `${plural(n, 'change')} ${n === 1 ? 'hasn\u2019t' : 'haven\u2019t'} reached your other devices yet. Signing out tries to send ${n === 1 ? 'it' : 'them'} first.`
+    : '';
+  $('signout-dialog').querySelector('input[value=keep]').checked = true;
+  $('signout-dialog').showModal();
+});
+
+$('signout-confirm').addEventListener('click', async () => {
+  const keep = $('signout-dialog').querySelector('input[name=signout-keep]:checked').value === 'keep';
+  const btn = $('signout-confirm');
+  btn.disabled = true;
+  try {
+    const api = await loadSync();
+    await api.signOut({ keep });
+  } catch {
+    // The sync code didn't load: sign out on this device only, and forget the Firebase sign-in.
+    store.updateSync((s) => (keep && s ? { ...s, linked: false } : null));
+    if (!keep) store.clearLocal();
+    try {
+      const c = await import('./firebase-config.js');
+      await forgetFirebaseSession((c.useEmulator() ? c.EMULATOR_CONFIG : c.FIREBASE_CONFIG).apiKey);
+    } catch {}
+  }
+  btn.disabled = false;
+  $('signout-dialog').close();
+  toast(keep ? 'Signed out. Your library stays on this device.' : 'Signed out, and removed the library from this device.');
+  renderSyncBox();
+  renderLibrary();
+});
+
+// ---------------------------------------------------------------------------
 // Install as an app
 
 let installPrompt = null;
@@ -1023,8 +1349,8 @@ async function install() {
         step('Choose ', el('strong', {}, 'Add to Home Screen'), ', then ', el('strong', {}, 'Add'), '.'),
       ),
       el('p', { class: 'callout' },
-        el('strong', {}, 'Your library doesn\u2019t carry over. '),
-        'The home-screen app keeps its own storage, separate from Safari. Export a backup here first (\u22ef \u2192 Export backup), then open the app and use Import backup.'),
+        el('strong', {}, 'Your library doesn\u2019t carry over by itself. '),
+        'The home-screen app keeps its own storage, separate from Safari. Open the app and sign in to sync (\u22ef \u2192 Settings), or export a backup here first (\u22ef \u2192 Export backup) and import it in the app.'),
     ];
   } else if (isAndroid) {
     steps = [el('ol', { class: 'steps' },
@@ -1360,10 +1686,25 @@ window.addEventListener('hashchange', () => {
   route();
 });
 
-store.subscribe(() => {
-  renderLibrary();
+// While you're typing a playlist's name or category, a change synced from another
+// device waits until you leave the field, so the box isn't rebuilt under your fingers.
+let libraryRenderWaiting = false;
+const typingInLibrary = () => Boolean(document.activeElement && document.activeElement.matches('#library input'));
+
+store.subscribe((info = {}) => {
+  if (typingInLibrary()) libraryRenderWaiting = true;
+  else renderLibrary();
   if (state.watching) { renderUpNext(); renderMarkButton(); }
   if (videoDialog.open) renderVideoDialog();
+  if (info.remote && saveDialog.open) renderSaveDialog();
+});
+$('library').addEventListener('focusout', () => {
+  if (!libraryRenderWaiting) return;
+  setTimeout(() => {
+    if (!libraryRenderWaiting || typingInLibrary()) return;
+    libraryRenderWaiting = false;
+    renderLibrary();
+  }, 0);
 });
 
 if (!/^#\/watch\//.test(location.hash)) state.loadedLibrary = true;
@@ -1371,6 +1712,54 @@ updateInstallItem();
 renderLibrary();
 route();
 
+// Sync starts after the first render, and only on a device that has signed in.
+if (store.syncLinked()) setTimeout(startSync, 0);
+
+// Another tab loaded a newer version of the app.
+const versionParts = (v) => String(v).split(/[.-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0);
+const newerBuild = (a, b) => {
+  const x = versionParts(a);
+  const y = versionParts(b);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return false;
+};
+let updatedElsewhere = false;
+const showUpdatedElsewhere = () => {
+  // Not over an Undo that's on offer: wait until it's gone.
+  if (document.querySelector('#toast:not([hidden]) .toast-action')) { setTimeout(showUpdatedElsewhere, 1000); return; }
+  toast('My Tube was updated in another tab.', { action: { label: 'Reload', run: () => location.reload() }, timeout: 20000 });
+};
+window.addEventListener('storage', (e) => {
+  if (e.key === BUILD_KEY && e.newValue && newerBuild(e.newValue, BUILD) && !updatedElsewhere) {
+    updatedElsewhere = true;
+    showUpdatedElsewhere();
+  }
+});
+
+// The service worker keeps each version's files together. When a new version takes over,
+// reload into it, unless something is playing or a dialog is open: then offer a button.
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  let controlled = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+  let reloading = false;
+  const reloadIntoUpdate = () => {
+    // Not while an Undo is on offer, or while you're typing a name: wait until that's over.
+    if (document.querySelector('#toast:not([hidden]) .toast-action') || typingInLibrary()) {
+      setTimeout(reloadIntoUpdate, 1000);
+      return;
+    }
+    let playing = false;
+    try { playing = Boolean(state.player && state.player.getPlayerState && state.player.getPlayerState() === 1); } catch {}
+    if (playing || document.querySelector('dialog[open]')) {
+      toast('My Tube was updated.', { action: { label: 'Reload', run: () => location.reload() }, timeout: 20000 });
+      return;
+    }
+    reloading = true;
+    location.reload();
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!controlled) { controlled = true; return; } // the first install taking over, not an update
+    if (reloading) return;
+    reloadIntoUpdate();
+  });
 }

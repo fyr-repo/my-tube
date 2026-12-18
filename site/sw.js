@@ -1,22 +1,38 @@
 // Service worker: lets My Tube open offline and be installed as an app.
-// The app's own files are network-first (updates show up as soon as you're online)
-// with the cache as a fallback. YouTube, thumbnails and APIs are never cached.
+//
+// Each version's files are stored together when it installs and served from there,
+// so a page never mixes files from two versions (a new app.js with an old store.js
+// would fail to start). A new version arrives with a new sw.js: the browser checks
+// for one on every launch, it installs in the background, and the page reloads into it.
+// YouTube, thumbnails and the Firebase APIs are never cached; the pinned Firebase SDK
+// files are, since a versioned URL never changes.
 
-const VERSION = '2.3.0';
+const VERSION = '3.0.0';
 const CACHE = `mytube-${VERSION}`;
+const SDK_VERSION = '13.5.1'; // keep in step with FIREBASE_VERSION in firebase-config.js
+const SDK_CACHE = `firebase-sdk-${SDK_VERSION}`;
+const SDK_PREFIX = `https://www.gstatic.com/firebasejs/${SDK_VERSION}/`;
 const SHELL = [
-  './', 'index.html', 'app.js', 'youtube.js', 'store.js', 'styles.css', 'manifest.webmanifest',
+  './', 'index.html', 'app.js', 'youtube.js', 'store.js', 'sync.js', 'merge.js', 'firebase-config.js',
+  'styles.css', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png',
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches.open(CACHE)
+      // 'reload' skips the browser's HTTP cache, which could still hold the previous version.
+      .then((cache) => cache.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('mytube-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys
+        .filter((k) => (k.startsWith('mytube-') && k !== CACHE) || (k.startsWith('firebase-sdk-') && k !== SDK_CACHE))
+        .map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -24,26 +40,23 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
+  if (request.url.startsWith(SDK_PREFIX)) { event.respondWith(sdkFile(request)); return; }
   if (new URL(request.url).origin !== self.location.origin) return;
-  event.respondWith(networkFirst(event));
+  event.respondWith(appFile(request));
 });
 
-async function networkFirst(event) {
-  const { request } = event;
+async function appFile(request) {
   const cache = await caches.open(CACHE);
-  const network = fetch(request).then((response) => {
-    if (response.ok && response.type === 'basic') cache.put(request, response.clone());
-    return response;
-  });
-  event.waitUntil(network.then(() => {}, () => {}));
+  const hit = (await cache.match(request, { ignoreSearch: true }))
+    || (request.mode === 'navigate' ? await cache.match('./') : undefined);
+  return hit || fetch(request);
+}
 
-  // On a slow connection, fall back to the cached copy instead of waiting.
-  const timeout = new Promise((_, reject) => setTimeout(reject, request.mode === 'navigate' ? 4000 : 6000));
-  try {
-    return await Promise.race([network, timeout]);
-  } catch {
-    const cached = (await cache.match(request, { ignoreSearch: true }))
-      || (request.mode === 'navigate' ? await cache.match('index.html') : undefined);
-    return cached || network;
-  }
+async function sdkFile(request) {
+  const cache = await caches.open(SDK_CACHE);
+  const hit = await cache.match(request);
+  if (hit) return hit;
+  const response = await fetch(request);
+  if (response.ok) cache.put(request, response.clone());
+  return response;
 }

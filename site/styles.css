@@ -188,7 +188,7 @@ dialog.sheet[open] { animation: sheet-up 0.22s ease-out; }
 .sheet-head .btn-icon { margin-right: -8px; }
 .sheet-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
 .field-label { display: block; font-weight: 600; font-size: 14px; margin: 12px 0 6px; }
-textarea, input[type="text"], input[type="password"] {
+textarea, input[type="text"], input[type="password"], input[type="email"] {
   width: 100%; background: var(--bg); border: 1px solid var(--border); border-radius: 10px;
   padding: 10px 12px; font-size: 16px; /* 16px stops iOS zooming in */
 }
@@ -196,6 +196,7 @@ textarea { resize: vertical; min-height: 120px; font-family: ui-monospace, SFMon
 @media (pointer: coarse) { textarea { font-size: 16px; } }
 textarea:focus, input:focus { outline: none; border-color: var(--accent); }
 .hint { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+.hint.warn-text { color: var(--warn); }
 .add-status:not(:empty) { margin-top: 12px; }
 .add-status p { margin: 0 0 6px; font-size: 14px; }
 .status-progress { display: flex; align-items: center; gap: 8px; color: var(--muted); }
@@ -343,6 +344,28 @@ textarea:focus, input:focus { outline: none; border-color: var(--accent); }
 #video-dialog .save-video { margin-bottom: 2px; }
 #video-save { margin-right: auto; }
 @media (pointer: coarse) { .seg span { min-height: var(--tap); } .chip { min-height: 40px; } }
+
+/* ---------- Sync ---------- */
+.sync-box { margin: 0 0 6px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.sync-box .field-label { margin-top: 0; margin-bottom: 0; }
+.sync-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.sync-actions:not(:has(> :not([hidden]))) { display: none; }
+.sync-rejected { margin-top: 10px; }
+.signin-intro { margin: 0 0 4px; }
+.signin-forgot { margin-right: auto; padding: 0 8px; font-size: 14px; }
+.choice-list { display: flex; flex-direction: column; gap: 8px; }
+.choice {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); font-size: 14px;
+}
+.choice:has(input:checked) { border-color: var(--accent); }
+.choice input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }
+.choice strong { color: var(--text); }
+.link-merge[hidden] { display: none; }
+.link-merge .save-list { max-height: 30dvh; }
+.save-option .badge { flex: none; }
+#link-summary { margin: 0 0 4px; }
+#link-extra:empty, #link-removed:empty { display: none; }
 
 /* ---------- Small screens ---------- */
 @media (max-width: 1000px) {

@@ -1,0 +1,103 @@
+rules_version = '2';
+
+// My Tube sync: one owner's library under /users/{uid}/... Everything else is denied.
+// The owner is the User UID (Firebase console → Authentication → Users) on the line marked "the owner".
+// (A UID isn't a secret: it only says whose data this is. Signing in still needs the password.)
+//
+// Deploy: npx --prefix tests firebase deploy --only firestore:rules,firestore:indexes --project <your-project-id>
+// Emergency pause for every device: deploy firestore.pause.rules instead (see README).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && uid == 'Z06Rpw1L9xbN2IXBn7CxZ86PdoQ2'; // the owner
+    }
+
+    // The change clock: an integer, at most a day ahead of the server, never going backwards.
+    function clockOk(d) {
+      return d.t is int
+        && d.t < request.time.toMillis() + 86400000
+        && (resource == null || d.t >= resource.data.t);
+    }
+
+    function refOk(type, ref) {
+      return ref is string && (
+           (type == 'video'    && ref.matches('[A-Za-z0-9_-]{11}'))
+        || (type == 'channel'  && ref.matches('UC[A-Za-z0-9_-]{22}'))
+        || (type == 'playlist' && ref.matches('[A-Za-z0-9_-]{10,64}'))
+        || (type == 'custom'   && ref.matches('[a-z0-9]{4,16}')));
+    }
+
+    function optString(d, key, max) {
+      return !(key in d) || (d[key] is string && d[key].size() <= max);
+    }
+
+    function optNumber(d, key) {
+      return !(key in d) || d[key] is number;
+    }
+
+    // Empty, or 11-character YouTube video IDs.
+    function videoIdsOk(ids) {
+      return ids.join(',').matches('([A-Za-z0-9_-]{11}(,[A-Za-z0-9_-]{11})*)?');
+    }
+
+    // users/{uid}/entries/{type}_{ref}. Deleted entries are kept as tombstones:
+    // {type, ref, deleted: true, t, videos: [], updatedAt}.
+    function entryOk(docId) {
+      let d = request.resource.data;
+      let videos = d.get('videos', []);
+      return d.keys().hasAll(['type', 'ref', 't', 'deleted', 'updatedAt'])
+        && d.keys().hasOnly(['type', 'ref', 'category', 'title', 'channel', 'videos',
+                             'order', 'addedAt', 't', 'deleted', 'updatedAt'])
+        && d.type in ['video', 'playlist', 'channel', 'custom']
+        && refOk(d.type, d.ref)
+        && docId == d.type + '_' + d.ref
+        && d.deleted is bool
+        && clockOk(d)
+        && d.updatedAt == request.time
+        && optString(d, 'category', 80)
+        && optString(d, 'title', 300)
+        && optString(d, 'channel', 200)
+        && optNumber(d, 'order')
+        && optNumber(d, 'addedAt')
+        && videos is list
+        && videos.size() <= (d.type == 'custom' ? 1000 : 500)
+        && videoIdsOk(videos)
+        && (d.type != 'custom' || videos.toSet().size() == videos.size())
+        && (d.type != 'video' || d.deleted || videos == [d.ref])
+        && (!d.deleted || videos.size() == 0);
+    }
+
+    // users/{uid}/marks/{c}: c is one character, and every key in m is a video ID
+    // starting with c. Each value is {s, p, t}; the app checks those when reading.
+    function shardOk(shard) {
+      let d = request.resource.data;
+      return shard.matches('[A-Za-z0-9_-]')
+        && d.keys().hasAll(['m', 'updatedAt'])
+        && d.keys().hasOnly(['m', 'updatedAt'])
+        && d.m is map
+        && d.m.size() <= 5000
+        && d.m.keys().join(',').matches('(' + shard + '[A-Za-z0-9_-]{10}(,' + shard + '[A-Za-z0-9_-]{10})*)?')
+        && d.updatedAt == request.time;
+    }
+
+    match /users/{uid} {
+      allow read, write: if false; // no document lives at users/{uid} itself
+
+      match /entries/{docId} {
+        allow get, list: if isOwner(uid);
+        allow create, update: if isOwner(uid) && entryOk(docId);
+        allow delete: if false; // tombstones only, so a bug can never erase the synced copy
+      }
+
+      match /marks/{shard} {
+        allow get, list: if isOwner(uid);
+        allow create, update: if isOwner(uid) && shardOk(shard);
+        allow delete: if false;
+      }
+    }
+  }
+}

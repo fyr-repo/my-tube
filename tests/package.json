@@ -1,0 +1,20 @@
+{
+  "name": "my-tube-tests",
+  "private": true,
+  "description": "Dev-only tests for My Tube's sync. The app itself has no npm dependencies.",
+  "type": "module",
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "scripts": {
+    "test:merge": "node --test merge.test.mjs",
+    "test:rules": "firebase emulators:exec --config ../firebase.json --only firestore --project demo-mytube 'node --test rules.test.mjs'",
+    "test:e2e": "firebase emulators:exec --config ../firebase.json --only auth,firestore --project demo-mytube 'node e2e-sync.mjs'",
+    "emulators": "firebase emulators:start --config ../firebase.json --only auth,firestore --project demo-mytube"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "6.0.0",
+    "firebase": "13.5.1",
+    "firebase-tools": "16.0.1"
+  }
+}

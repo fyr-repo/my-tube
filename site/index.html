@@ -190,8 +190,9 @@
     <p id="import-summary"></p>
     <ul class="choice-notes">
       <li><strong>Merge</strong> adds the entries you don't have yet.</li>
-      <li><strong>Replace</strong> deletes your current library and uses the backup instead.</li>
+      <li><strong>Replace</strong> <span id="import-replace-note">deletes your current library and uses the backup instead.</span></li>
     </ul>
+    <p class="hint" id="import-sync-note" hidden><span id="import-sync-note-text">You're signed in to sync, so the import reaches all your signed-in devices.</span> <button type="button" class="linklike" id="import-export-first">Export a backup first</button></p>
     <div class="sheet-foot">
       <button type="button" class="btn" data-close>Cancel</button>
       <button type="button" class="btn" id="import-replace">Replace</button>
@@ -208,6 +209,16 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </div>
+      <div class="sync-box" id="sync-box">
+        <p class="field-label">Sync across devices</p>
+        <p id="sync-info" class="hint">Checking…</p>
+        <div class="sync-actions">
+          <button type="button" class="btn btn-sm btn-primary" id="sync-signin" hidden>Sign in</button>
+          <button type="button" class="btn btn-sm" id="sync-now" hidden>Sync now</button>
+          <button type="button" class="btn btn-sm" id="sync-signout" hidden>Sign out</button>
+        </div>
+        <ul id="sync-rejected" class="status-list sync-rejected" hidden></ul>
+      </div>
       <label class="field-label" for="api-key">YouTube API key <span class="muted">(optional)</span></label>
       <input id="api-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza…">
       <p class="hint">Only needed to add channels by <code>@handle</code> or name. The key stays on this device and is not included in backups. How to get one: Google Cloud Console → enable <em>YouTube Data API v3</em> → Credentials → Create API key.</p>
@@ -221,6 +232,80 @@
         <button type="submit" class="btn btn-primary">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Sync: sign in -->
+  <dialog id="signin-dialog" class="sheet" aria-labelledby="signin-title">
+    <form id="signin-form" novalidate>
+      <div class="sheet-head">
+        <h2 id="signin-title">Sign in to sync</h2>
+        <button type="button" class="btn btn-icon" data-close aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <p class="hint signin-intro">Use the account you created in your Firebase project. Nothing on this device is lost: if both have a library, you choose how to combine them.</p>
+      <label class="field-label" for="signin-email">Email</label>
+      <input id="signin-email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+      <label class="field-label" for="signin-password">Password</label>
+      <div class="inline-field">
+        <input id="signin-password" type="password" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+        <button type="button" class="btn" id="signin-show" aria-pressed="false">Show</button>
+      </div>
+      <div id="signin-status" class="add-status" role="status" aria-live="polite"></div>
+      <div class="sheet-foot">
+        <button type="button" class="btn btn-ghost signin-forgot" id="signin-forgot">Forgot password?</button>
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="signin-submit">Sign in</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Sync: first sign-in on a device that already has a library -->
+  <dialog id="link-dialog" class="sheet" aria-labelledby="link-title">
+    <div class="sheet-head">
+      <h2 id="link-title">Combine your libraries?</h2>
+    </div>
+    <p id="link-summary"></p>
+    <fieldset class="seg-field">
+      <legend class="field-label">On this device</legend>
+      <div class="choice-list">
+        <label class="choice"><input type="radio" name="link-mode" value="merge"><span><strong>Merge</strong> what's here into the synced library</span></label>
+        <label class="choice"><input type="radio" name="link-mode" value="cloud"><span><strong>Use the synced library only</strong>: this device's own items are replaced, and nothing is deleted from the synced library</span></label>
+      </div>
+    </fieldset>
+    <div id="link-merge" class="link-merge">
+      <p class="field-label" id="link-list-label">Merge adds these from this device</p>
+      <div id="link-list" class="save-list" role="group" aria-labelledby="link-list-label"></div>
+      <p id="link-untick-note" class="hint warn-text" aria-live="polite" hidden></p>
+      <p id="link-extra" class="hint"></p>
+      <label class="save-option" id="link-marks-row"><input type="checkbox" id="link-marks" checked><span class="save-name" id="link-marks-label"></span></label>
+      <p id="link-marks-note" class="hint warn-text" aria-live="polite" hidden>This device's marks are replaced by the synced ones.</p>
+    </div>
+    <p id="link-removed" class="hint"></p>
+    <p class="hint"><button type="button" class="linklike" id="link-export">Export a backup of this device first</button></p>
+    <div class="sheet-foot">
+      <button type="button" class="btn" id="link-cancel">Cancel</button>
+      <button type="button" class="btn btn-primary" id="link-continue">Continue</button>
+    </div>
+  </dialog>
+
+  <!-- Sync: sign out -->
+  <dialog id="signout-dialog" class="sheet" aria-labelledby="signout-title">
+    <div class="sheet-head">
+      <h2 id="signout-title">Sign out of sync</h2>
+      <button type="button" class="btn btn-icon" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p id="signout-waiting" class="callout warn" hidden></p>
+    <div class="choice-list">
+      <label class="choice"><input type="radio" name="signout-keep" value="keep" checked><span><strong>Keep the library on this device.</strong> It stops syncing until you sign in again.</span></label>
+      <label class="choice"><input type="radio" name="signout-keep" value="remove"><span><strong>Also remove it from this device.</strong> The synced copy and your other devices keep it.</span></label>
+    </div>
+    <div class="sheet-foot">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="button" class="btn btn-primary" id="signout-confirm">Sign out</button>
+    </div>
   </dialog>
 
   <!-- Install instructions (browsers without an install prompt) -->

@@ -1,0 +1,9 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "entries", "fieldPath": "videos", "indexes": [] },
+    { "collectionGroup": "entries", "fieldPath": "title", "indexes": [] },
+    { "collectionGroup": "entries", "fieldPath": "channel", "indexes": [] },
+    { "collectionGroup": "marks", "fieldPath": "m", "indexes": [] }
+  ]
+}
